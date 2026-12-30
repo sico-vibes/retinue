@@ -237,7 +237,7 @@ mod tests {
         let storage = Storage::open_in_memory().unwrap();
         storage.create_session("failure-session", "rt", "codex", ".", "Failure").unwrap();
         storage.create_turn("failure-turn", "failure-session").unwrap();
-        for class in ["process_error", "provider_unavailable", "timeout", "context", "unauthenticated"] {
+        for class in ["process_error", "provider_unavailable", "timeout", "context", "unauthenticated", "usage_limit"] {
             storage.update_turn_outcome("failure-turn", "error", Some(class)).unwrap();
             assert_eq!(storage.turn_failure_class("failure-turn").unwrap().as_deref(), Some(class), "{class}");
         }

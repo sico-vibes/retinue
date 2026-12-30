@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The four conversation changes after chatcn (owner, 13 December 2026): step lines, the approval in its
-// step, the plan pinned above the composer, and "Thought for N s".
+// step, and "Thought for N s".
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -9,7 +9,6 @@ import { ApprovalCard } from './ApprovalCard'
 import { groupConversationActivity, type ActivityGroup, type ConversationItem } from './conversation'
 import { editSize, formatStepTime, stepMillis, stepParts } from './stepLine'
 import { thoughtLabel, thoughtsByTurn } from './thinking'
-import { PinnedPlan } from './TurnPlan'
 import type { PermissionRequest } from '../types'
 
 vi.mock('../tauri', () => ({ rpc: vi.fn() }))
@@ -101,31 +100,6 @@ describe('Thought for N s', () => {
     const group = groupConversationActivity([step('a', 'Read', { path: 'a.ts' })])[0] as ActivityGroup
     const node = mount(<ActivitySummaryLine group={group} thought={null} />)
     expect(node.querySelector('.activity-thought')).toBeNull()
-  })
-})
-
-describe('the plan pinned above the composer', () => {
-  const plan = { items: [
-    { text: 'Read the code', status: 'completed' as const },
-    { text: 'Add a cursor', status: 'completed' as const },
-    { text: 'Load 20 at a time', status: 'in_progress' as const },
-    { text: 'Test it', status: 'pending' as const },
-    { text: 'Open a pull request', status: 'pending' as const },
-  ] }
-
-  it('shows one cell per step and the current step with its place', () => {
-    const node = mount(<PinnedPlan plan={plan} />)
-    expect([...node.querySelectorAll('.pinned-plan-cell')].map((cell) => cell.getAttribute('data-status'))).toEqual(['completed', 'completed', 'in_progress', 'pending', 'pending'])
-    expect(node.querySelector('.pinned-plan-head')?.textContent).toContain('Current step · 3 of 5')
-    expect(node.querySelector('.pinned-plan-step')?.textContent).toBe('Load 20 at a time')
-    expect(node.querySelector('.turn-plan')).toBeNull()
-    act(() => node.querySelector<HTMLButtonElement>('.pinned-plan-head')!.click())
-    expect(node.querySelectorAll('.turn-plan li')).toHaveLength(5)
-  })
-
-  it('says when every step is done', () => {
-    const node = mount(<PinnedPlan plan={{ items: plan.items.map((item) => ({ ...item, status: 'completed' as const })) }} />)
-    expect(node.querySelector('.pinned-plan-head')?.textContent).toContain('All steps done · 5 of 5')
   })
 })
 

@@ -87,15 +87,72 @@ export async function rpc<T>(method: string, params: JsonRecord = {}): Promise<T
   throw new WebRpcError(String(error.code ?? 'internal'), String(error.message ?? 'The request failed.'))
 }
 
+/** Backoff probe clocks (29 December 2026, T3 PR 64147): about once a second, with jitter. */
+export const EARLY_PROBE_MS = 1_000
+export const EARLY_PROBE_JITTER_MS = 250
+/** The fast probe runs only for the first minute after the connection was lost. */
+export const EARLY_PROBE_WINDOW_MS = 60_000
+
 /** One event socket for the page, reconnecting with backoff and resuming after the last sequence it saw. */
 export function openEvents(handlers: { onEvent: (event: DaemonEvent) => void; onStatus: (status: WebConnectionStatus) => void; onResync: () => void }, startAfter: () => number): () => void {
   let socket: WebSocket | null = null
   let stopped = false
   let attempt = 0
   let timer: ReturnType<typeof setTimeout> | null = null
+  let probeTimer: ReturnType<typeof setTimeout> | null = null
   let after = 0
+  /** When the current outage began; null while connected. */
+  let lostAt: number | null = null
+  const clearProbe = () => { if (probeTimer) { clearTimeout(probeTimer); probeTimer = null } }
+  const pageHidden = () => typeof document !== 'undefined' && document.hidden === true
+  const pageOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false
+  const probeWindowOpen = () => lostAt !== null && Date.now() - lostAt < EARLY_PROBE_WINDOW_MS
+  const mayProbe = () => !stopped && !signedOut && socket === null && !pageHidden() && !pageOffline() && probeWindowOpen()
+  // A cheap safe read that says whether the daemon answers again. A refused
+  // session keeps the backoff; the page hidden or offline stops probing.
+  const probe = async (): Promise<'up' | 'refused' | 'wait'> => {
+    try {
+      const response = await fetch('/web/me', { method: 'GET', credentials: 'same-origin' })
+      if (response.status === 401 || response.status === 403) return 'refused'
+      if (!response.ok) return 'wait'
+      const body = await response.json() as { signedIn?: unknown } | null
+      return body && body.signedIn === true ? 'up' : 'wait'
+    } catch {
+      return 'wait'
+    }
+  }
+  const scheduleProbe = () => {
+    clearProbe()
+    if (!mayProbe()) return
+    const jitter = Math.floor(Math.random() * EARLY_PROBE_JITTER_MS)
+    probeTimer = setTimeout(() => {
+      probeTimer = null
+      if (!mayProbe()) return
+      void probe().then((answer) => {
+        if (!mayProbe()) return
+        if (answer === 'up') {
+          if (timer) { clearTimeout(timer); timer = null }
+          connect()
+        } else if (answer === 'wait') {
+          scheduleProbe()
+        }
+      })
+    }, EARLY_PROBE_MS + jitter)
+  }
+  // Coming back to the page or the network is a wake: start the fast-probe
+  // window again instead of staying on the normal backoff for minutes.
+  const wake = () => {
+    if (stopped || signedOut || socket !== null || pageHidden() || pageOffline()) return
+    lostAt = Date.now()
+    scheduleProbe()
+  }
+  const doc = typeof document !== 'undefined' ? document : null
+  const win = typeof window !== 'undefined' ? window : null
+  doc?.addEventListener?.('visibilitychange', wake)
+  win?.addEventListener?.('online', wake)
   const connect = () => {
     if (stopped) return
+    clearProbe()
     if (signedOut) { handlers.onStatus('signed_out'); return }
     handlers.onStatus(attempt === 0 ? 'connecting' : 'reconnecting')
     after = Math.max(after, startAfter())
@@ -112,12 +169,14 @@ export function openEvents(handlers: { onEvent: (event: DaemonEvent) => void; on
         if (signedOut) { handlers.onStatus('signed_out'); return }
         attempt += 1
         handlers.onStatus(attempt > 5 ? 'offline' : 'reconnecting')
+        if (lostAt === null) lostAt = Date.now()
         timer = setTimeout(connect, Math.min(15_000, 500 * 2 ** Math.min(attempt, 5)))
+        scheduleProbe()
       })
     }
     // A dead connection may take minutes to close, so its end is not waited for.
     const silence = watchForSilence(() => { closed(); next.close() })
-    next.onopen = () => { attempt = 0; next.send(JSON.stringify({ v: PROTOCOL_VERSION, afterSequence: after })); handlers.onStatus('online') }
+    next.onopen = () => { attempt = 0; lostAt = null; clearProbe(); next.send(JSON.stringify({ v: PROTOCOL_VERSION, afterSequence: after })); handlers.onStatus('online') }
     next.onmessage = (message) => {
       let event: DaemonEvent
       try { event = JSON.parse(String(message.data)) as DaemonEvent } catch { return }
@@ -133,5 +192,13 @@ export function openEvents(handlers: { onEvent: (event: DaemonEvent) => void; on
     next.onclose = closed
   }
   connect()
-  return () => { stopped = true; if (timer) clearTimeout(timer); socket?.close(); socket = null }
+  return () => {
+    stopped = true
+    clearProbe()
+    if (timer) clearTimeout(timer)
+    socket?.close()
+    socket = null
+    doc?.removeEventListener?.('visibilitychange', wake)
+    win?.removeEventListener?.('online', wake)
+  }
 }

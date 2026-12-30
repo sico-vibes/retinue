@@ -1,5 +1,6 @@
 import type { JsonRecord, Session } from '../types'
 import { friendlyError } from './errorCopy'
+import { isAutoContinue } from './noticeGroups'
 
 export type ConversationItem = { kind: 'message' | 'activity'; id: string; value?: JsonRecord; activity?: JsonRecord; activityKind?: 'tool' | 'file' | 'turn'; children?: ConversationItem[] }
 export type ActivityGroup = {
@@ -129,21 +130,61 @@ export function withoutStaleContextNotices<T extends JsonRecord>(messages: reado
   return out
 }
 
-export function buildConversationItems(session: Session): ConversationItem[] {
+/** A stopped turn with no line of its own: a usage limit, or one the owner dismissed. */
+const hiddenStop = (turn: JsonRecord) => isUsageLimitStop(turn) || (typeof turn.dismissedAt === 'string' && turn.dismissedAt !== '')
+
+/** A usage limit is a wait, never a failed turn: one line above the message box shows it (owner, 21 and 29 December 2026). */
+export function isUsageLimitStop(value: JsonRecord): boolean {
+  const error = value.error as JsonRecord | undefined
+  if (String(value.failureClass ?? value.code ?? error?.class ?? '').toLowerCase() === 'usage_limit') return true
+  // Rows recorded before the class existed carry the limited retry decision instead.
+  const decision = value.retryDecision as JsonRecord | undefined
+  return !!decision && typeof decision === 'object' && decision.decision === 'limited'
+}
+
+/**
+ * Notes that say nothing the owner needs any more (owner, 29 December 2026: "why we are getting so many of those grey
+ * boxed text"): the coding agent's own start-up warnings, which Settings › Coding agents lists; every usage limit but the
+ * last, and that one too while the line above the message box shows it; "picking up" beside the continuation itself; and
+ * background steps once the conversation has moved on.
+ */
+function withoutSpentNotices(messages: JsonRecord[], limitShown: boolean): JsonRecord[] {
+  const kindOf = (message: JsonRecord) => String((message.meta as JsonRecord | null | undefined)?.kind ?? '')
+  const kept: JsonRecord[] = []
+  let limited = limitShown, continued = false, spoken = false
+  for (const message of [...messages].reverse()) {
+    const role = String(message.role ?? '')
+    const kind = kindOf(message)
+    if (role === 'notice') {
+      if ((message.meta as JsonRecord | null | undefined)?.noticeKind === 'config') continue
+      if (kind === 'usage_limit') { if (limited) continue; limited = true }
+      if (kind === 'watchdog_continuation' && continued) continue
+      if (kind === 'background_work' && spoken) continue
+    } else if (role === 'user' && isAutoContinue(kind)) continued = true
+    else if (role === 'user' || role === 'assistant') { spoken = true; continued = false; if (role === 'user') limited = false }
+    kept.push(message)
+  }
+  return kept.reverse()
+}
+
+/** `limitShown`: a line outside the transcript already says this conversation is at its usage limit. */
+export function buildConversationItems(session: Session, { limitShown = false }: { limitShown?: boolean } = {}): ConversationItem[] {
   const all = session.messages ?? session.turns?.flatMap((turn) => Array.isArray(turn.messages) ? turn.messages as JsonRecord[] : []) ?? session.events ?? []
   // A model's private reasoning (OpenCode stores it as a 'thinking' message) is not part of the conversation.
-  const messages = withoutStaleContextNotices(all.filter((message) => !HIDDEN_MESSAGE_ROLES.has(String(message.role ?? '').toLowerCase())))
+  const messages = withoutSpentNotices(withoutStaleContextNotices(all.filter((message) => !HIDDEN_MESSAGE_ROLES.has(String(message.role ?? '').toLowerCase()))), limitShown)
   const turns = session.turns ?? []
   const errorTurnIds = new Set<string>()
-  const messageItems: Ordered[] = messages.map((message, index) => {
+  const messageItems: Ordered[] = messages.flatMap((message, index): Ordered[] => {
     const id = `message:${String(message.id ?? `${message.turnId ?? ''}:${message.role ?? ''}:${index}`)}`
     const order = { ...orderOf(message), tie: index, turnId: turnOf(message) }
-    if (!isErrorMessage(message)) return { kind: 'message', id, value: message, ...order }
+    if (!isErrorMessage(message)) return [{ kind: 'message', id, value: message, ...order }]
     // The conversation reader also exposes synthesized errors as <turn id>-error.
     const turn = turns.find((entry) => order.turnId ? entry.id === order.turnId : `${entry.id}-error` === message.id)
     const turnId = typeof turn?.id === 'string' ? turn.id : order.turnId
     if (turnId) errorTurnIds.add(turnId)
-    return { kind: 'activity', id, activityKind: 'turn', activity: { ...turn, id: turnId, state: 'error', failureClass: turn?.failureClass ?? message.code, failureMessage: message.text ?? message.content ?? turn?.failureMessage, createdAt: message.createdAt }, ...order, turnId }
+    const activity: JsonRecord = { ...turn, id: turnId, state: 'error', failureClass: turn?.failureClass ?? message.code, failureMessage: message.text ?? message.content ?? turn?.failureMessage, createdAt: message.createdAt }
+    if (hiddenStop(activity)) return []
+    return [{ kind: 'activity', id, activityKind: 'turn', activity, ...order, turnId }]
   })
   // A bounded conversation read sends a settled tool row's preview instead of its
   // body (December 2026). The preview stands in as the row's detail, so every
@@ -159,7 +200,7 @@ export function buildConversationItems(session: Session): ConversationItem[] {
   const activities: Ordered[] = [
     ...nested.top.map((activity, index): Ordered => ({ kind: 'activity', id: `tool:${String(activity.id ?? `${activity.turnId ?? ''}:${index}`)}`, activity, activityKind: 'tool', children: childItems(activity.id), ...orderOf(activity), tie: 10_000 + index, turnId: turnOf(activity) })),
     ...(session.files ?? []).map((activity, index): Ordered => ({ kind: 'activity', id: `file:${String(activity.id ?? activity.path ?? index)}`, activity, activityKind: 'file', ...orderOf(activity), tie: 20_000 + index, turnId: turnOf(activity) })),
-    ...turns.filter((turn) => !errorTurnIds.has(String(turn.id)) && ['error', 'failed', 'cancelled'].includes(String(turn.state))).map((turn, index): Ordered => ({ kind: 'activity', id: `turn-error:${String(turn.id ?? index)}`, activity: turn, activityKind: 'turn', ...orderOf({ ...turn, createdAt: turn.completedAt ?? turn.createdAt }), tie: 30_000 + index, turnId: typeof turn.id === 'string' ? turn.id : null })),
+    ...turns.filter((turn) => !errorTurnIds.has(String(turn.id)) && !hiddenStop(turn) && ['error', 'failed', 'cancelled'].includes(String(turn.state))).map((turn, index): Ordered => ({ kind: 'activity', id: `turn-error:${String(turn.id ?? index)}`, activity: turn, activityKind: 'turn', ...orderOf({ ...turn, createdAt: turn.completedAt ?? turn.createdAt }), tie: 30_000 + index, turnId: typeof turn.id === 'string' ? turn.id : null })),
   ]
   const ordered = messageItems.length > 0 && messageItems.every((item) => item.sequence !== null)
     ? [...messageItems].sort((left, right) => left.sequence! - right.sequence! || left.tie - right.tie)

@@ -44,9 +44,10 @@
 
 use crate::{derr, diagnostics, sandbox, AppState, DispatchError};
 use axum::http::StatusCode;
+use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256, Sha512};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -87,6 +88,22 @@ const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_UNPACKED_BYTES: u64 = 1024 * 1024 * 1024;
 /// The most of an installer's own output ever kept as its "last line".
 const MAX_LINE_CHARS: usize = 200;
+/// Quiet time after which a job reports `stalled`: no evidence for 45 s.
+/// Evidence is bytes received, a new output line, or growth of a watched folder.
+const STALL_AFTER: Duration = Duration::from_secs(45);
+/// Quiet time after which a job fails: five minutes with no evidence.
+const SILENCE_LIMIT: Duration = Duration::from_secs(5 * 60);
+/// The last this many cleaned output lines a job keeps in `log`.
+const LOG_LINES: usize = 20;
+/// How far back `bytesPerSecond` averages.
+const RATE_WINDOW: Duration = Duration::from_secs(5);
+/// At most one progress event per this interval (four a second); a phase change
+/// is announced at once.
+const EVENT_INTERVAL: Duration = Duration::from_millis(250);
+/// How often a running updater is checked for evidence, stall and cancel.
+const WATCH_TICK: Duration = Duration::from_millis(100);
+/// How often the folders an updater writes to are measured for growth.
+const FOLDER_SAMPLE_EVERY: Duration = Duration::from_secs(1);
 /// A publisher answer (a JSON document or a checksum file) is a few KiB.
 const MAX_META_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -110,6 +127,26 @@ pub(crate) static TEST_ORIGIN: StdMutex<Option<String>> = StdMutex::new(None);
 /// A test's own limit, in place of the time limits on a request.
 #[cfg(test)]
 pub(crate) static TEST_LIMIT: StdMutex<Option<Duration>> = StdMutex::new(None);
+
+/// A test's own stall threshold, in place of the 45 seconds.
+#[cfg(test)]
+pub(crate) static TEST_STALL_AFTER: StdMutex<Option<Duration>> = StdMutex::new(None);
+
+/// A test's own silence limit, in place of five minutes.
+#[cfg(test)]
+pub(crate) static TEST_SILENCE_LIMIT: StdMutex<Option<Duration>> = StdMutex::new(None);
+
+fn stall_after() -> Duration {
+    #[cfg(test)]
+    if let Some(value) = *TEST_STALL_AFTER.lock().unwrap() { return value; }
+    STALL_AFTER
+}
+
+fn silence_limit() -> Duration {
+    #[cfg(test)]
+    if let Some(value) = *TEST_SILENCE_LIMIT.lock().unwrap() { return value; }
+    SILENCE_LIMIT
+}
 
 // ---------------------------------------------------------------------------
 // The per-provider table
@@ -322,14 +359,84 @@ pub(crate) struct Job {
     pub line: Option<String>,
     /// One fixed failure sentence.
     pub error: Option<String>,
+    /// When the job started, the current phase started, and the last real
+    /// evidence arrived (bytes, a new output line, folder growth). Never moved
+    /// on a timer.
+    started_at: DateTime<Utc>,
+    phase_started_at: DateTime<Utc>,
+    last_activity_at: DateTime<Utc>,
+    last_activity: Instant,
+    /// A percentage the updater itself printed (when no byte total is known).
+    percent_from_line: Option<f64>,
+    /// Recent (instant, bytes) samples for the five-second average.
+    rate: VecDeque<(Instant, u64)>,
+    /// The last 20 cleaned output lines.
+    log: VecDeque<String>,
+    /// When the last event was allowed out, for the four-a-second cap.
+    last_emit: Option<Instant>,
     cancel: Arc<AtomicBool>,
+}
+
+fn rfc3339(at: DateTime<Utc>) -> String {
+    at.to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+fn round2(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
 }
 
 impl Job {
     fn finished(&self) -> bool {
         matches!(self.phase, "done" | "failed" | "cancelled")
     }
+    /// No evidence for the stall threshold (a finished job is never stalled).
+    fn stalled(&self, now: Instant) -> bool {
+        !self.finished() && now.saturating_duration_since(self.last_activity) >= stall_after()
+    }
+    /// Moves `lastActivityAt` for real evidence only.
+    fn record_activity(&mut self) {
+        self.last_activity = Instant::now();
+        self.last_activity_at = Utc::now();
+    }
+    /// New bytes arrived: evidence, a rate sample, and the byte counters.
+    fn bytes_received(&mut self, done: u64, total: u64) {
+        let now = Instant::now();
+        if self.rate.is_empty() { self.rate.push_back((now, self.bytes_done)); }
+        self.bytes_done = done;
+        if total > 0 { self.bytes_total = total.max(self.bytes_total); }
+        self.rate.push_back((now, done));
+        while self.rate.len() > 2 && now.saturating_duration_since(self.rate[1].0) > RATE_WINDOW {
+            self.rate.pop_front();
+        }
+        self.last_activity = now;
+        self.last_activity_at = Utc::now();
+    }
+    /// Percentage: from bytes when the total is known, else what the updater's
+    /// own line printed. Never estimated.
+    fn percent(&self) -> Option<f64> {
+        if self.bytes_total > 0 {
+            Some(round2((self.bytes_done.min(self.bytes_total) as f64 / self.bytes_total as f64) * 100.0))
+        } else {
+            self.percent_from_line
+        }
+    }
+    /// A five-second average of bytes received, or null when no bytes have been
+    /// measured (an adopted updater, or before the first chunk).
+    fn bytes_per_second(&self, now: Instant) -> Option<f64> {
+        let mut samples = self.rate.iter().copied().filter(|(at, _)| now.saturating_duration_since(*at) <= RATE_WINDOW);
+        let Some(first) = samples.next() else {
+            return (self.bytes_done > 0).then_some(0.0);
+        };
+        let rest: Vec<(Instant, u64)> = samples.collect();
+        let last = rest.last().copied().unwrap_or(first);
+        if last.0.saturating_duration_since(first.0).as_secs_f64() < 0.05 {
+            return None;
+        }
+        let seconds = last.0.saturating_duration_since(first.0).as_secs_f64();
+        Some(round2(last.1.saturating_sub(first.1) as f64 / seconds))
+    }
     pub(crate) fn value(&self) -> Value {
+        let now = Instant::now();
         json!({
             "jobId": self.id,
             "provider": self.provider,
@@ -340,6 +447,13 @@ impl Job {
             "bytesTotal": self.bytes_total,
             "line": self.line,
             "error": self.error,
+            "startedAt": rfc3339(self.started_at),
+            "phaseStartedAt": rfc3339(self.phase_started_at),
+            "lastActivityAt": rfc3339(self.last_activity_at),
+            "percent": self.percent(),
+            "bytesPerSecond": self.bytes_per_second(now),
+            "stalled": self.stalled(now),
+            "log": self.log.iter().cloned().collect::<Vec<_>>(),
         })
     }
 }
@@ -389,7 +503,7 @@ struct UpdateRow {
 }
 
 impl UpdateRow {
-    fn value(&self) -> Value {
+    fn value(&self, job: Option<Value>) -> Value {
         // The host a consent card would name, and only when one is what is missing.
         let consent_host = if self.blocked == Some(BLOCKED_CONSENT) { self.host.clone() } else { None };
         json!({
@@ -402,6 +516,11 @@ impl UpdateRow {
             "blocked": self.blocked,
             "reason": self.reason,
             "consentHost": consent_host,
+            // The latest install job for this provider this boot, with the same
+            // fields as `runtime.install.status`, or null when none ran. Only
+            // the owner's own window sees it: a paired device reads `null`, so
+            // the list keeps naming providers and versions only.
+            "job": job,
         })
     }
 }
@@ -414,7 +533,28 @@ impl Installs {
             return Err(running.clone());
         }
         let id = uuid::Uuid::new_v4().to_string();
-        let job = Job { id: id.clone(), provider: provider.to_owned(), mode, phase: "downloading", version, bytes_done: 0, bytes_total: total, line: None, error: None, cancel: Arc::new(AtomicBool::new(false)) };
+        let now_at = Utc::now();
+        let now = Instant::now();
+        let job = Job {
+            id: id.clone(),
+            provider: provider.to_owned(),
+            mode,
+            phase: "downloading",
+            version,
+            bytes_done: 0,
+            bytes_total: total,
+            line: None,
+            error: None,
+            started_at: now_at,
+            phase_started_at: now_at,
+            last_activity_at: now_at,
+            last_activity: now,
+            percent_from_line: None,
+            rate: VecDeque::new(),
+            log: VecDeque::new(),
+            last_emit: None,
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
         self.jobs.lock().unwrap().insert(id.clone(), job);
         active.insert(provider.to_owned(), id.clone());
         Ok(id)
@@ -424,10 +564,35 @@ impl Installs {
         self.jobs.lock().unwrap().get(id).map(read)
     }
 
+    /// Applies a change that is always announced (a phase change or the end).
     fn update(&self, id: &str, change: impl FnOnce(&mut Job)) -> Option<Value> {
         let mut jobs = self.jobs.lock().unwrap();
         let job = jobs.get_mut(id)?;
         change(job);
+        job.last_emit = Some(Instant::now());
+        let provider = job.provider.clone();
+        let finished = job.finished();
+        let value = job.value();
+        drop(jobs);
+        if finished {
+            self.release(&provider, id);
+        }
+        Some(value)
+    }
+
+    /// Applies a progress change and answers the job value only when it may go
+    /// out now: at most four events a second, unless `force` (a stall flip) or
+    /// the job ends. The change is kept either way, for `runtime.install.status`.
+    fn update_progress(&self, id: &str, force: bool, change: impl FnOnce(&mut Job)) -> Option<Value> {
+        let mut jobs = self.jobs.lock().unwrap();
+        let job = jobs.get_mut(id)?;
+        change(job);
+        let now = Instant::now();
+        let due = force || job.last_emit.is_none_or(|at| now.saturating_duration_since(at) >= EVENT_INTERVAL);
+        if !due {
+            return None;
+        }
+        job.last_emit = Some(now);
         let provider = job.provider.clone();
         let finished = job.finished();
         let value = job.value();
@@ -452,15 +617,48 @@ impl Installs {
         self.jobs.lock().unwrap().get(id).map(|job| job.cancel.clone())
     }
 
+    /// Records a version the CLI really reports after a failed update, without
+    /// sending a progress event (the failure event follows at once).
+    fn set_version(&self, id: &str, version: Option<String>) -> Option<()> {
+        let mut jobs = self.jobs.lock().unwrap();
+        let job = jobs.get_mut(id)?;
+        job.version = version;
+        Some(())
+    }
+
+    /// The newest job for one provider this boot, as a job value.
+    fn latest_job(&self, provider: &str) -> Option<Value> {
+        let active_id = self.active.lock().unwrap().get(provider).cloned();
+        if let Some(value) = active_id.and_then(|id| self.jobs.lock().unwrap().get(&id).map(Job::value)) {
+            return Some(value);
+        }
+        let jobs = self.jobs.lock().unwrap();
+        jobs.values().filter(|job| job.provider == provider).max_by_key(|job| job.started_at).map(Job::value)
+    }
+
+    fn rows_value(&self, checked_at: &Option<String>, rows: &[UpdateRow]) -> Value {
+        // The progress fields carry the installer's output lines, so only the
+        // owner's own window sees them; a paired device gets `null`.
+        let at_the_window = matches!(
+            crate::router::current_dispatch_origin(),
+            crate::router::DispatchOrigin::Desktop | crate::router::DispatchOrigin::Web
+        );
+        let updates: Vec<Value> = rows
+            .iter()
+            .map(|row| row.value(if at_the_window { self.latest_job(&row.provider) } else { None }))
+            .collect();
+        json!({"checkedAt": checked_at, "updates": updates})
+    }
+
     /// The cached list, as `runtime.updates.list` answers it. Before a check the
     /// list is empty and `checkedAt` is null: an unchecked list never claims a
     /// provider is up to date.
     fn updates_value(&self) -> Value {
-        let cache = self.updates.lock().unwrap();
-        json!({
-            "checkedAt": cache.checked_at,
-            "updates": cache.rows.iter().map(UpdateRow::value).collect::<Vec<_>>(),
-        })
+        let (checked_at, rows) = {
+            let cache = self.updates.lock().unwrap();
+            (cache.checked_at.clone(), cache.rows.clone())
+        };
+        self.rows_value(&checked_at, &rows)
     }
 
     fn update_rows(&self) -> Vec<UpdateRow> {
@@ -469,13 +667,12 @@ impl Installs {
 
     /// Replaces the cache and answers the same shape a list reads.
     fn store_updates(&self, checked_at: String, rows: Vec<UpdateRow>) -> Value {
-        let mut cache = self.updates.lock().unwrap();
-        cache.checked_at = Some(checked_at);
-        cache.rows = rows;
-        json!({
-            "checkedAt": cache.checked_at,
-            "updates": cache.rows.iter().map(UpdateRow::value).collect::<Vec<_>>(),
-        })
+        {
+            let mut cache = self.updates.lock().unwrap();
+            cache.checked_at = Some(checked_at);
+            cache.rows = rows;
+        }
+        self.updates_value()
     }
 
     /// Takes the one install-all slot, or answers false when one is already
@@ -600,6 +797,9 @@ pub(crate) struct Adopt {
     pub env: Vec<(&'static str, Option<String>)>,
     /// What to call the owner in one sentence, when it cannot be run at all.
     pub refusal: Option<&'static str>,
+    /// Folders the updater writes into. When it prints nothing to its pipe, a
+    /// growth in their files (names and sizes only) is evidence it is working.
+    pub watch: Vec<PathBuf>,
 }
 
 impl Plan {
@@ -1124,31 +1324,56 @@ fn home_before(path: &Path, marker: &str) -> Option<String> {
 fn native_update(row: &Row, found: &Path) -> Option<Adopt> {
     let real = real_path(found);
     let candidates = [found, real.as_path()];
-    let run = |args: &[&str], env: Vec<(&'static str, Option<String>)>| Adopt {
-        program: found.to_path_buf(),
-        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
-        env,
-        refusal: None,
+    let mut program_parent = found.parent().map(Path::to_path_buf);
+    if program_parent.is_none() { program_parent = real.parent().map(Path::to_path_buf); }
+    let run = |args: &[&str], env: Vec<(&'static str, Option<String>)>, extra: Vec<PathBuf>| {
+        let mut watch = extra;
+        if let Some(parent) = program_parent.clone() { watch.push(parent); }
+        Adopt {
+            program: found.to_path_buf(),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            env,
+            refusal: None,
+            watch,
+        }
     };
     match row.provider {
-        "claude" => candidates
-            .iter()
-            .map(|path| slashed(path))
-            .any(|path| path.ends_with("/.local/bin/claude") || path.ends_with("/.local/bin/claude.exe") || path.contains("/.local/share/claude/") || path.contains("/claude/versions/"))
-            .then(|| run(&["update"], vec![])),
-        // `codex update` finds its install through CODEX_HOME.
+        "claude" => {
+            let is_native = candidates
+                .iter()
+                .map(|path| slashed(path))
+                .any(|path| path.ends_with("/.local/bin/claude") || path.ends_with("/.local/bin/claude.exe") || path.contains("/.local/share/claude/") || path.contains("/claude/versions/"));
+            if !is_native { return None; }
+            // The native installer keeps its versions under `~/.local/share/claude`.
+            let watch = candidates
+                .iter()
+                .filter_map(|path| home_before(path, "/.local/bin/").or_else(|| home_before(path, "/.local/share/claude/")))
+                .map(|home| PathBuf::from(home).join(".local").join("share").join("claude"))
+                .collect::<Vec<_>>();
+            Some(run(&["update"], vec![], watch))
+        }
+        // `codex update` finds its install through CODEX_HOME. Watch only the
+        // standalone package folder the updater writes, never all of CODEX_HOME
+        // (a running Codex conversation writes its session files there).
         "codex" => candidates
             .iter()
             .find_map(|path| home_before(path, "/packages/standalone/"))
-            .map(|home| run(&["update"], vec![("CODEX_HOME", Some(home))])),
+            .map(|home| {
+                let watch = vec![PathBuf::from(&home).join("packages").join("standalone")];
+                run(&["update"], vec![("CODEX_HOME", Some(home))], watch)
+            }),
         // The curl installer's binary, named so OpenCode does not infer it; it
         // writes under $HOME/.opencode/bin, so HOME points at the copy it replaces.
+        // Watch only that folder, not the rest of `.opencode` (sessions/cache).
         "opencode" => candidates.iter().find_map(|path| {
             let text = slashed(path);
             (text.ends_with("/.opencode/bin/opencode") || text.ends_with("/.opencode/bin/opencode.exe"))
                 .then(|| home_before(path, "/.opencode/bin/"))
                 .flatten()
-                .map(|home| run(&["upgrade", "--method", "curl"], vec![("HOME", Some(home))]))
+                .map(|home| {
+                    let watch = vec![PathBuf::from(&home).join(".opencode").join("bin")];
+                    run(&["upgrade", "--method", "curl"], vec![("HOME", Some(home))], watch)
+                })
         }),
         // `grok update` updates every install it made, npm's included. A script
         // install keeps its own home (`<home>/bin/grok` beside `<home>/downloads`).
@@ -1164,10 +1389,12 @@ fn native_update(row: &Row, found: &Path) -> Option<Adopt> {
                     && ((name.starts_with("grok-") && name[5..].starts_with(|c: char| c.is_ascii_digit()))
                         || ((name == "grok" || name == "grok.exe") && home.is_some_and(|home| home.join("downloads").is_dir()))));
             let mut env = vec![("npm_config_allow_scripts", Some("@xai-official/grok".to_owned())), ("npm_config_user_agent", None)];
+            let mut watch = Vec::new();
             if let (true, Some(home)) = (script, home) {
                 env.push(("GROK_HOME", Some(home.to_string_lossy().into_owned())));
+                watch.push(home.join("downloads"));
             }
-            Some(run(&["update"], env))
+            Some(run(&["update"], env, watch))
         }
         _ => None,
     }
@@ -1175,17 +1402,24 @@ fn native_update(row: &Row, found: &Path) -> Option<Adopt> {
 
 /// A package manager's global install, through that manager found on PATH.
 fn package_manager(tool: &'static str, args: Vec<String>, missing: &'static str, found: &Path) -> Adopt {
+    // npm names its global folder with `--prefix`; that folder is what grows.
+    // Other managers write around the global shim `found`, never the Node
+    // install folder the manager program itself runs from.
+    let prefix = args.windows(2).find(|pair| pair[0] == "--prefix").map(|pair| PathBuf::from(&pair[1]));
     match retinue_runtime::resolve_command(tool) {
         // A shim resolved to `node <script>` keeps its script first.
-        Some(manager) => Adopt { program: manager.executable, args: manager.args.into_iter().chain(args).collect(), env: vec![], refusal: None },
-        None => Adopt { program: found.to_path_buf(), args: vec![], env: vec![], refusal: Some(missing) },
+        Some(manager) => {
+            let watch = prefix.or_else(|| found.parent().map(Path::to_path_buf)).into_iter().collect();
+            Adopt { program: manager.executable, args: manager.args.into_iter().chain(args).collect(), env: vec![], refusal: None, watch }
+        }
+        None => Adopt { program: found.to_path_buf(), args: vec![], env: vec![], refusal: Some(missing), watch: vec![] },
     }
 }
 
 /// The command that updates the owner's own copy, or the one sentence saying why
 /// Retinue will not run one. Never elevated, never machine-wide.
 pub(crate) fn adopt_command(row: &Row, found: &Path) -> Adopt {
-    let refuse = |sentence: &'static str| Adopt { program: found.to_path_buf(), args: vec![], env: vec![], refusal: Some(sentence) };
+    let refuse = |sentence: &'static str| Adopt { program: found.to_path_buf(), args: vec![], env: vec![], refusal: Some(sentence), watch: vec![] };
     let latest = |package: &str| format!("{package}@latest");
     match classify(found) {
         "system" => refuse(REFUSE_SYSTEM),
@@ -1193,7 +1427,7 @@ pub(crate) fn adopt_command(row: &Row, found: &Path) -> Adopt {
         // package id Retinue will not guess one, so it says so.
         "winget" => match row.winget {
             Some(id) => match retinue_runtime::resolve_command("winget") {
-                Some(winget) => Adopt { program: winget.executable, args: vec!["upgrade".into(), "--id".into(), id.into(), "--scope".into(), "user".into(), "--silent".into(), "--accept-package-agreements".into(), "--accept-source-agreements".into()], env: vec![], refusal: None },
+                Some(winget) => Adopt { program: winget.executable, args: vec!["upgrade".into(), "--id".into(), id.into(), "--scope".into(), "user".into(), "--silent".into(), "--accept-package-agreements".into(), "--accept-source-agreements".into()], env: vec![], refusal: None, watch: vec![] },
                 None => refuse("WinGet could not be found, so Retinue cannot update this install. Choose Manage instead."),
             },
             None => refuse("This install is managed by WinGet. Update it from WinGet; Retinue will not run another installer on it."),
@@ -1561,24 +1795,30 @@ async fn run_job(st: AppState, id: String, plan: Plan) {
             // one (T3 Code #28714, 14 December 2026). A managed install has
             // already rescanned the roster through `rescan`.
             refresh_path_after_install();
-            if let Some(value) = st.agent_install.update(&id, |job| job.phase = "done") {
+            if let Some(value) = st.agent_install.update(&id, |job| enter_phase(job, "done")) {
                 announce(&st, value).await;
             }
         }
         Ok(Err(Failure::Cancelled)) => {
-            if let Some(value) = st.agent_install.update(&id, |job| { job.phase = "cancelled"; job.error = Some("The install was cancelled. Nothing was changed.".into()); }) {
+            if let Some(value) = st.agent_install.update(&id, |job| { enter_phase(job, "cancelled"); job.error = Some("The install was cancelled. Nothing was changed.".into()); }) {
                 announce(&st, value).await;
             }
         }
         Ok(Err(Failure::Message(message))) => {
             diagnostics::record_failure("agent_install", "failed");
-            if let Some(value) = st.agent_install.update(&id, |job| { job.phase = "failed"; job.error = Some(message.into()); }) {
+            if let Some(value) = st.agent_install.update(&id, |job| { enter_phase(job, "failed"); job.error = Some(message.into()); }) {
+                announce(&st, value).await;
+            }
+        }
+        Ok(Err(Failure::NoProgress)) => {
+            diagnostics::record_failure("agent_install", "failed");
+            if let Some(value) = st.agent_install.update(&id, |job| { enter_phase(job, "failed"); job.error = Some("The update made no progress for 5 minutes and was stopped.".into()); }) {
                 announce(&st, value).await;
             }
         }
         Err(_) => {
             diagnostics::record_failure("agent_install", "timeout");
-            if let Some(value) = st.agent_install.update(&id, |job| { job.phase = "failed"; job.error = Some("The install took longer than 30 minutes and was stopped.".into()); }) {
+            if let Some(value) = st.agent_install.update(&id, |job| { enter_phase(job, "failed"); job.error = Some("The install took longer than 30 minutes and was stopped.".into()); }) {
                 announce(&st, value).await;
             }
         }
@@ -1592,8 +1832,10 @@ async fn run_job(st: AppState, id: String, plan: Plan) {
     }
 }
 
-/// A job's one event: provider, phase, version, bytes and the installer's latest
-/// line. No URL. The event is `drop` in `tiers.json`: it never leaves this machine.
+/// A job's one event: provider, phase, version, bytes, the installer's latest
+/// line, and the same live-progress fields as the job value (timestamps, percent,
+/// rate, stall flag and the cleaned tail of its log). No URL, no path outside
+/// `<data>`. The event is `drop` in `tiers.json`: it never leaves this machine.
 async fn announce(st: &AppState, job: Value) {
     st.emit(EVENT, json!({
         "provider": job["provider"],
@@ -1602,6 +1844,13 @@ async fn announce(st: &AppState, job: Value) {
         "bytesDone": job["bytesDone"],
         "bytesTotal": job["bytesTotal"],
         "line": job["line"],
+        "startedAt": job["startedAt"],
+        "phaseStartedAt": job["phaseStartedAt"],
+        "lastActivityAt": job["lastActivityAt"],
+        "percent": job["percent"],
+        "bytesPerSecond": job["bytesPerSecond"],
+        "stalled": job["stalled"],
+        "log": job["log"],
     }))
     .await;
 }
@@ -1609,6 +1858,9 @@ async fn announce(st: &AppState, job: Value) {
 enum Failure {
     Cancelled,
     Message(&'static str),
+    /// The updater made no progress for five minutes and its tree was stopped.
+    /// `adopt` checks the installed version before choosing the sentence.
+    NoProgress,
 }
 
 impl Failure {
@@ -1620,21 +1872,28 @@ impl Failure {
     }
 }
 
+/// Moves to a phase and dates that move; a repeated call for the same phase
+/// leaves `phaseStartedAt` alone.
+fn enter_phase(job: &mut Job, phase: &'static str) {
+    if job.phase != phase {
+        job.phase = phase;
+        job.phase_started_at = Utc::now();
+    }
+}
+
 fn set_phase(st: &AppState, id: &str, phase: &'static str, line: Option<String>) -> Option<Value> {
     st.agent_install.update(id, |job| {
-        job.phase = phase;
+        enter_phase(job, phase);
         if line.is_some() {
             job.line = line;
         }
     })
 }
 
+/// A progress update that is sent at most four times a second; the state is
+/// always kept for `runtime.install.status`.
 async fn progress(st: &AppState, id: &str, done: u64, total: u64) {
-    let changed = st.agent_install.update(id, |job| {
-        job.bytes_done = done;
-        job.bytes_total = total.max(job.bytes_total);
-    });
-    if let Some(value) = changed {
+    if let Some(value) = st.agent_install.update_progress(id, false, |job| job.bytes_received(done, total)) {
         announce(st, value).await;
     }
 }
@@ -1699,27 +1958,42 @@ async fn download_to(st: &AppState, id: &str, url: &str, pin: &Pin, expected: Op
     let mut file = std::io::BufWriter::new(file);
     use std::io::Write as _;
     let mut done: u64 = 0;
-    let mut last = Instant::now();
+    let mut tick = tokio::time::interval(WATCH_TICK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut stalled_sent = false;
     loop {
         if cancel_requested(st, id) {
             return Err(Failure::Cancelled);
         }
-        let chunk = match response.chunk().await {
-            Ok(Some(chunk)) => chunk,
-            Ok(None) => break,
-            Err(_) => return Err(Failure::Message("The download stopped before it finished. Nothing was installed.")),
-        };
-        done += chunk.len() as u64;
-        if done > MAX_DOWNLOAD_BYTES {
-            return Err(Failure::Message("The publisher's download is larger than Retinue will fetch. Nothing was installed."));
-        }
-        hasher.update(&chunk);
-        if file.write_all(&chunk).is_err() {
-            return Err(Failure::Message("The download could not be written."));
-        }
-        if last.elapsed() >= Duration::from_millis(500) {
-            last = Instant::now();
-            progress(st, id, done, total).await;
+        tokio::select! {
+            chunk = response.chunk() => {
+                let chunk = match chunk {
+                    Ok(Some(chunk)) => chunk,
+                    Ok(None) => break,
+                    Err(_) => return Err(Failure::Message("The download stopped before it finished. Nothing was installed.")),
+                };
+                done += chunk.len() as u64;
+                if done > MAX_DOWNLOAD_BYTES {
+                    return Err(Failure::Message("The publisher's download is larger than Retinue will fetch. Nothing was installed."));
+                }
+                hasher.update(&chunk);
+                if file.write_all(&chunk).is_err() {
+                    return Err(Failure::Message("The download could not be written."));
+                }
+                progress(st, id, done, total).await;
+            }
+            _ = tick.tick() => {
+                if cancel_requested(st, id) {
+                    return Err(Failure::Cancelled);
+                }
+                let stalled = st.agent_install.with(id, |job| job.stalled(Instant::now())).unwrap_or(false);
+                if stalled != stalled_sent {
+                    stalled_sent = stalled;
+                    if let Some(value) = st.agent_install.update_progress(id, true, |_| {}) {
+                        announce(st, value).await;
+                    }
+                }
+            }
         }
     }
     if let Err(error) = file.flush() {
@@ -2146,17 +2420,39 @@ async fn adopt(st: &AppState, id: &str, plan: &Plan) -> Result<(), Failure> {
     if let Some(value) = set_phase(st, id, "installing", None) {
         announce(st, value).await;
     }
-    let _ = run_update(st, id, command).await?;
     // The CLI's own word, which is the only honest answer: a package manager
     // behind the release exits cleanly on the old version.
     let target = plan.version.clone().unwrap_or_default();
-    match installed_version_of(plan.provider).await {
-        Some(version) if version_matches(&version, &target) => {
-            // As after a managed install: an idle process still runs the old files.
-            close_idle_sessions(st, plan.provider).await;
-            Ok(())
+    let stopped_silent = match run_update(st, id, command).await {
+        Ok(_) => false,
+        Err(Failure::NoProgress) => true,
+        Err(other) => return Err(other),
+    };
+    if stopped_silent {
+        // The updater may have been halfway through replacing files when it was
+        // stopped, so say only what is known: no progress for five minutes and
+        // it was stopped. The same version check as the success path decides
+        // what is really there, and the job row shows that version.
+        match installed_version_of(plan.provider).await {
+            Some(version) if version_matches(&version, &target) => {
+                let _ = st.agent_install.set_version(id, Some(version));
+                close_idle_sessions(st, plan.provider).await;
+                Ok(())
+            }
+            installed => {
+                let _ = st.agent_install.set_version(id, installed);
+                Err(Failure::Message("The update made no progress for 5 minutes and was stopped."))
+            }
         }
-        _ => Err(Failure::Message("The CLI still reports the old version. Nothing was changed.")),
+    } else {
+        match installed_version_of(plan.provider).await {
+            Some(version) if version_matches(&version, &target) => {
+                // As after a managed install: an idle process still runs the old files.
+                close_idle_sessions(st, plan.provider).await;
+                Ok(())
+            }
+            _ => Err(Failure::Message("The CLI still reports the old version. Nothing was changed.")),
+        }
     }
 }
 
@@ -2164,18 +2460,30 @@ fn version_matches(installed: &str, target: &str) -> bool {
     installed == target || installed.starts_with(&format!("{target}.")) || target.starts_with(&format!("{installed}."))
 }
 
-/// How often the installer's latest line reaches the window: every update
-/// re-sends the job, so the line is sampled rather than sent per write (T3 Code
-/// samples once a second too).
-const PROGRESS_EVERY: Duration = Duration::from_secs(1);
 /// An installer may write for minutes without a line ending; only its tail matters.
 const PARTIAL_LINE_MAX: usize = 4096;
+/// The walk of a watched folder stops after this many entries.
+const FOLDER_SAMPLE_LIMIT: usize = 20_000;
+
+/// What the two output readers collect while an updater runs: the latest cleaned
+/// line, the last 20 lines for `log`, the last percentage the updater printed,
+/// and the raw bytes read (evidence that it is still writing).
+#[derive(Default)]
+struct OutputState {
+    latest: Option<String>,
+    percent: Option<f64>,
+    lines: VecDeque<String>,
+    bytes_read: u64,
+}
 
 /// Runs the owner's updater windowless, with stdin closed (nothing answers it, so
-/// a prompt sees EOF rather than waiting). While it runs, its latest output line
-/// is the job's `line`, once a second; when it fails, the line that names the
-/// error is. There is no timeout of its own beyond the job's: killing an
-/// installer halfway leaves the CLI half-replaced.
+/// a prompt sees EOF rather than waiting). Its output is read as it is written
+/// (`\r` redraws count as lines) into the job's line, percent and log; folder
+/// growth is evidence when it prints nothing. Evidence is checked every 100 ms
+/// but sent at most four times a second; a phase change goes at once.
+/// Forty-five seconds without evidence marks the job `stalled`; five minutes
+/// without it stops the updater's whole process tree. Stop (`cancel`) also ends
+/// the whole tree.
 async fn run_update(st: &AppState, id: &str, command: &Adopt) -> Result<String, Failure> {
     let mut cmd = tokio::process::Command::new(&command.program);
     retinue_process::prepare_command(&mut cmd);
@@ -2187,25 +2495,74 @@ async fn run_update(st: &AppState, id: &str, command: &Adopt) -> Result<String, 
     }
     cmd.args(&command.args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
     let mut child = cmd.spawn().map_err(|_| Failure::Message("The update could not be started."))?;
-    let _tree = retinue_process::ProcessTree::attach(&mut child).map_err(|_| Failure::Message("The update could not be started."))?;
-    let latest: Arc<StdMutex<Option<String>>> = Arc::default();
+    let tree = retinue_process::ProcessTree::attach(&mut child).map_err(|_| Failure::Message("The update could not be started."))?;
+    let output: Arc<StdMutex<OutputState>> = Arc::default();
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
-    let (for_out, for_errors) = (latest.clone(), latest.clone());
+    let (for_out, for_errors) = (output.clone(), output.clone());
     // Both pipes are drained at once: an installer that writes more than a pipe
     // buffer to stdout while its stderr is read first would block for ever.
     let readers = async move { tokio::join!(drain_tail(stdout, for_out), drain_tail(stderr, for_errors)) };
     tokio::pin!(readers);
-    let mut tick = tokio::time::interval(PROGRESS_EVERY);
+    let mut tick = tokio::time::interval(WATCH_TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut shown: Option<String> = None;
+    let mut seen_bytes = 0u64;
+    let mut folder_baseline: Option<u64> = None;
+    let mut folder_walk: Option<(tokio::task::JoinHandle<Option<u64>>, Instant)> = None;
+    let mut next_folder_sample = Instant::now();
+    let mut stalled_sent = false;
     let (out, errors) = loop {
         tokio::select! {
             outputs = &mut readers => break outputs,
             _ = tick.tick() => {
-                let line = latest.lock().map(|line| line.clone()).unwrap_or(None);
-                if line.is_some() && line != shown {
-                    shown = line.clone();
-                    if let Some(value) = set_phase(st, id, "installing", line) {
+                if cancel_requested(st, id) {
+                    stop_update(&tree, &mut child).await;
+                    return Err(Failure::Cancelled);
+                }
+                let now = Instant::now();
+                let timeline = {
+                    let Ok(state) = output.lock() else { continue };
+                    (state.bytes_read, state.latest.clone(), state.percent, state.lines.iter().cloned().collect::<Vec<_>>())
+                };
+                // One folder walk at a time, off the async threads; a slow walk
+                // waits at least ten times its own length before the next.
+                let mut changed_folder = false;
+                if let Some((handle, started)) = folder_walk.take() {
+                    if handle.is_finished() {
+                        let walked = started.elapsed();
+                        if let Ok(sample) = handle.await {
+                            changed_folder = folder_changed(&mut folder_baseline, sample);
+                        }
+                        next_folder_sample = Instant::now() + FOLDER_SAMPLE_EVERY.max(walked.saturating_mul(10));
+                    } else {
+                        folder_walk = Some((handle, started));
+                    }
+                }
+                if folder_walk.is_none() && !command.watch.is_empty() && now >= next_folder_sample {
+                    let roots = command.watch.clone();
+                    let handle = tokio::spawn(measure_folder(roots));
+                    folder_walk = Some((handle, Instant::now()));
+                }
+                let new_bytes = timeline.0 > seen_bytes;
+                if new_bytes { seen_bytes = timeline.0; }
+                let evidence = new_bytes || changed_folder;
+                let (silent_for, stalled) = st.agent_install.with(id, |job| (job.last_activity.elapsed() >= silence_limit(), job.stalled(now))).unwrap_or((false, false));
+                if silent_for {
+                    stop_update(&tree, &mut child).await;
+                    return Err(Failure::NoProgress);
+                }
+                if evidence {
+                    if let Some(value) = st.agent_install.update_progress(id, false, |job| {
+                        job.record_activity();
+                        job.line = timeline.1.clone();
+                        if timeline.2.is_some() { job.percent_from_line = timeline.2; }
+                        job.log = timeline.3.iter().cloned().collect();
+                    }) {
+                        announce(st, value).await;
+                    }
+                }
+                if stalled != stalled_sent {
+                    stalled_sent = stalled;
+                    if let Some(value) = st.agent_install.update_progress(id, true, |_| {}) {
                         announce(st, value).await;
                     }
                 }
@@ -2213,6 +2570,18 @@ async fn run_update(st: &AppState, id: &str, command: &Adopt) -> Result<String, 
         }
     };
     let status = child.wait().await.map_err(|_| Failure::Message("The update could not be completed."))?;
+    let _ = tree.terminate();
+    if let Ok(state) = output.lock() {
+        let latest = state.latest.clone();
+        let percent = state.percent;
+        let lines: VecDeque<String> = state.lines.iter().cloned().collect();
+        drop(state);
+        let _ = st.agent_install.update_progress(id, false, |job| {
+            if latest.is_some() { job.line = latest; }
+            if percent.is_some() { job.percent_from_line = percent; }
+            job.log = lines;
+        });
+    }
     let line = if status.success() { last_line(if errors.trim().is_empty() { &out } else { &errors }) } else { failure_line(&errors, &out) };
     if let Some(value) = set_phase(st, id, "installing", Some(line.clone()).filter(|line| !line.is_empty())) {
         announce(st, value).await;
@@ -2223,10 +2592,18 @@ async fn run_update(st: &AppState, id: &str, command: &Adopt) -> Result<String, 
     Ok(line)
 }
 
-/// Reads one child stream to the end and keeps its last 8 KiB, putting its latest
-/// line in `latest` as it goes. A progress bar redraws one line with `\r`, so a
-/// carriage return ends a line here as a newline does.
-async fn drain_tail<R: tokio::io::AsyncRead + Unpin>(stream: Option<R>, latest: Arc<StdMutex<Option<String>>>) -> String {
+/// Ends an updater's whole process tree (Stop, or five minutes of silence).
+async fn stop_update(tree: &retinue_process::ProcessTree, child: &mut tokio::process::Child) {
+    let _ = tree.terminate();
+    let _ = child.start_kill();
+    let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+}
+
+/// Reads one child stream to the end, keeping its last 8 KiB for the failure
+/// line, and feeding every finished line (on `\r` or `\n`) and every partial
+/// redraw into `state` as it arrives. A progress bar redraws one line with `\r`,
+/// so a carriage return ends a line here as a newline does.
+async fn drain_tail<R: tokio::io::AsyncRead + Unpin>(stream: Option<R>, state: Arc<StdMutex<OutputState>>) -> String {
     use tokio::io::AsyncReadExt as _;
     let Some(mut stream) = stream else { return String::new() };
     let mut tail: Vec<u8> = Vec::new();
@@ -2240,17 +2617,148 @@ async fn drain_tail<R: tokio::io::AsyncRead + Unpin>(stream: Option<R>, latest: 
                 if tail.len() > 16 * 1024 {
                     tail.drain(..tail.len() - 8 * 1024);
                 }
-                let (lines, rest) = split_output_lines(&partial, &String::from_utf8_lossy(&buffer[..read]));
+                let text = String::from_utf8_lossy(&buffer[..read]);
+                let (lines, rest) = split_output_lines(&partial, &text);
                 partial = rest;
-                if let Some(line) = progress_line(&partial).or_else(|| lines.iter().rev().find_map(|line| progress_line(line))) {
-                    if let Ok(mut slot) = latest.lock() {
-                        *slot = Some(line);
+                let Ok(mut state) = state.lock() else { continue };
+                state.bytes_read += read as u64;
+                for line in &lines {
+                    if let Some(clean) = progress_line(line) {
+                        if state.lines.len() == LOG_LINES { state.lines.pop_front(); }
+                        if let Some(percent) = parse_percent(&clean) { state.percent = Some(percent); }
+                        state.latest = Some(clean.clone());
+                        state.lines.push_back(clean);
                     }
+                }
+                if let Some(clean) = progress_line(&partial) {
+                    if let Some(percent) = parse_percent(&clean) { state.percent = Some(percent); }
+                    state.latest = Some(clean);
                 }
             }
         }
     }
     String::from_utf8_lossy(&tail).into_owned()
+}
+
+/// A percentage printed by an updater: `43%`, `43.5%` or a ratio of sizes with
+/// a unit such as `12.1/40.0 MB`. `None` when the line prints neither; never
+/// estimated.
+pub(crate) fn parse_percent(line: &str) -> Option<f64> {
+    let bytes = line.as_bytes();
+    let mut from = 0usize;
+    while let Some(at) = line[from..].find('%').map(|pos| from + pos) {
+        let mut start = at;
+        while start > 0 && (bytes[start - 1].is_ascii_digit() || bytes[start - 1] == b'.') { start -= 1; }
+        if start < at {
+            if let Ok(value) = line[start..at].parse::<f64>() {
+                if (0.0..=100.0).contains(&value) { return Some(round2(value)); }
+            }
+        }
+        from = at + 1;
+        if from >= line.len() { break; }
+    }
+    let tokens: Vec<&str> = line.split_whitespace().collect();
+    for (index, token) in tokens.iter().enumerate() {
+        let cleaned = token.trim_matches(|c: char| matches!(c, '(' | ')' | ',' | ';' | '[' | ']'));
+        let Some((left, right)) = cleaned.split_once('/') else { continue };
+        let left = left.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+        if left.is_empty() || right.is_empty() { continue; }
+        let right_has_unit = right.chars().last().is_some_and(|c| c.is_ascii_alphabetic());
+        let (right_number, unit) = if right_has_unit {
+            (right.trim_end_matches(|c: char| c.is_ascii_alphabetic()), right.trim_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ','))
+        } else {
+            (right, tokens.get(index + 1).copied().unwrap_or("").trim_matches(|c: char| matches!(c, '(' | ')' | ',' | ';')))
+        };
+        let unit_ok = ["b", "kb", "mb", "gb", "kib", "mib", "gib"].iter().any(|known| unit.eq_ignore_ascii_case(known));
+        if !unit_ok { continue; }
+        if let (Ok(part), Ok(whole)) = (left.parse::<f64>(), right_number.parse::<f64>()) {
+            if part >= 0.0 && whole > 0.0 && part <= whole * 1.001 {
+                return Some(round2((part / whole * 100.0).min(100.0)));
+            }
+        }
+    }
+    None
+}
+
+/// Removes home-folder paths (`C:\Users\<name>`, `C:/Users/<name>`, `/home/<name>`,
+/// `/Users/<name>`, `/root/`) from one line, replacing the user part with `~`.
+pub(crate) fn strip_home_paths(text: &str) -> String {
+    const MARKERS: [&str; 5] = ["c:\\users\\", "c:/users/", "/home/", "/users/", "/root/"];
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0usize;
+    'outer: while at < text.len() {
+        for marker in MARKERS {
+            if lower[at..].starts_with(marker) {
+                out.push('~');
+                let mut end = at + marker.len();
+                while end < text.len() {
+                    let Some(ch) = text[end..].chars().next() else { break };
+                    if ch == '/' || ch == '\\' || ch.is_whitespace() || matches!(ch, '"' | '\'' | ')' | ',' | ';') { break; }
+                    end += ch.len_utf8();
+                }
+                at = end;
+                continue 'outer;
+            }
+        }
+        let Some(ch) = text[at..].chars().next() else { break };
+        out.push(ch);
+        at += ch.len_utf8();
+    }
+    out
+}
+
+/// Records one sampled folder size and answers whether it is evidence. The
+/// first sample is only the baseline (existing files are not progress); after
+/// that any change counts, a shrinking folder too.
+pub(crate) fn folder_changed(baseline: &mut Option<u64>, sample: Option<u64>) -> bool {
+    let size = sample.unwrap_or(0);
+    match *baseline {
+        None => {
+            *baseline = Some(size);
+            false
+        }
+        Some(old) => {
+            *baseline = Some(size);
+            size != old
+        }
+    }
+}
+
+/// One watched-folder walk at a time, whichever job asked: the walk runs in
+/// `spawn_blocking` so it never holds an async worker, and two walks at once
+/// would only compete for the same disks.
+pub(crate) async fn measure_folder(roots: Vec<PathBuf>) -> Option<u64> {
+    static WALK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = WALK.lock().await;
+    tokio::task::spawn_blocking(move || folder_size(&roots)).await.ok().flatten()
+}
+
+/// Total bytes of the files under `roots`: names and sizes only, no file is
+/// opened, symlinks are not followed and the walk is capped.
+pub(crate) fn folder_size(roots: &[PathBuf]) -> Option<u64> {
+    let mut total = 0u64;
+    let mut exists = false;
+    let mut seen = 0usize;
+    let mut stack: Vec<PathBuf> = roots.to_vec();
+    while let Some(path) = stack.pop() {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if meta.file_type().is_symlink() { continue; }
+        if meta.is_file() {
+            exists = true;
+            total = total.saturating_add(meta.len());
+            continue;
+        }
+        if !meta.is_dir() { continue; }
+        exists = true;
+        let Ok(entries) = std::fs::read_dir(&path) else { continue };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > FOLDER_SAMPLE_LIMIT { return Some(total); }
+            stack.push(entry.path());
+        }
+    }
+    exists.then_some(total)
 }
 
 /// The finished lines of `partial` + `text`, and what is left after the last
@@ -2270,8 +2778,9 @@ pub(crate) fn split_output_lines(partial: &str, text: &str) -> (Vec<String>, Str
 }
 
 /// One output line as the window shows it: escape codes and control characters
-/// removed, spaces collapsed, secrets redacted, at most 200 characters. `None`
-/// for an empty line or one cut off inside an escape code.
+/// removed, spaces collapsed, home paths replaced with `~`, secrets redacted, at
+/// most 200 characters. `None` for an empty line or one cut off inside an escape
+/// code.
 pub(crate) fn progress_line(line: &str) -> Option<String> {
     let mut text = String::with_capacity(line.len());
     let mut chars = line.chars().peekable();
@@ -2311,7 +2820,7 @@ pub(crate) fn progress_line(line: &str) -> Option<String> {
     if collapsed.is_empty() {
         return None;
     }
-    let redacted = crate::diagnostics::redact(&collapsed);
+    let redacted = crate::diagnostics::redact(&strip_home_paths(&collapsed));
     Some(if redacted.chars().count() <= MAX_LINE_CHARS {
         redacted
     } else {
@@ -2422,4 +2931,358 @@ pub(crate) fn is_newer(latest: &str, installed: Option<&str>) -> bool {
     let width = next.len().max(current.len());
     let padded = |numbers: &[u64]| numbers.iter().copied().chain(std::iter::repeat(0)).take(width).collect::<Vec<_>>();
     padded(&next) > padded(&current)
+}
+
+// ---------------------------------------------------------------------------
+// Live progress: fake-updater tests (29 December 2026)
+
+#[cfg(test)]
+mod progress_tests {
+    use super::*;
+
+    static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    struct Limits;
+    impl Limits {
+        fn set(stall: Duration, silence: Duration) -> Limits {
+            *TEST_STALL_AFTER.lock().unwrap() = Some(stall);
+            *TEST_SILENCE_LIMIT.lock().unwrap() = Some(silence);
+            Limits
+        }
+    }
+    impl Drop for Limits {
+        fn drop(&mut self) {
+            *TEST_STALL_AFTER.lock().unwrap() = None;
+            *TEST_SILENCE_LIMIT.lock().unwrap() = None;
+        }
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("retinue-updater-{tag}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A fake updater that prints `body` as PowerShell on Windows and a shell
+    /// script elsewhere; answers its own folder so the test can clean up.
+    fn fake_updater(tag: &str, windows_body: &str, unix_body: &str) -> (Adopt, PathBuf) {
+        // Each platform uses only its own script.
+        let _ = (windows_body, unix_body);
+        let dir = temp_dir(tag);
+        #[cfg(windows)]
+        {
+            let script = dir.join("updater.ps1");
+            std::fs::write(&script, windows_body).unwrap();
+            let command = Adopt {
+                program: PathBuf::from("powershell.exe"),
+                args: vec!["-NoProfile".into(), "-NonInteractive".into(), "-ExecutionPolicy".into(), "Bypass".into(), "-File".into(), script.to_string_lossy().into_owned()],
+                env: vec![],
+                refusal: None,
+                watch: vec![],
+            };
+            (command, dir)
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let script = dir.join("updater.sh");
+            std::fs::write(&script, format!("#!/bin/sh\n{unix_body}\n")).unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let command = Adopt { program: script, args: vec![], env: vec![], refusal: None, watch: vec![] };
+            (command, dir)
+        }
+    }
+
+    #[cfg(windows)]
+    fn pid_alive(pid: u32) -> bool {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+            fn WaitForSingleObject(handle: *mut std::ffi::c_void, milliseconds: u32) -> u32;
+            fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+        }
+        // SAFETY: the handle is only used for the wait and closed before return.
+        unsafe {
+            let handle = OpenProcess(0x0010_0000, 0, pid);
+            if handle.is_null() { return false; }
+            let alive = WaitForSingleObject(handle, 0) != 0;
+            CloseHandle(handle);
+            alive
+        }
+    }
+
+    #[cfg(unix)]
+    fn pid_alive(pid: u32) -> bool {
+        unsafe extern "C" { fn kill(pid: i32, signal: i32) -> i32; }
+        // SAFETY: signal 0 only asks whether the process exists.
+        unsafe { kill(pid as i32, 0) == 0 }
+    }
+
+    async fn wait_pid_gone(pid: u32, within: Duration) -> bool {
+        let until = Instant::now() + within;
+        while Instant::now() < until {
+            if !pid_alive(pid) { return true; }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        !pid_alive(pid)
+    }
+
+    fn result_text(result: Result<String, Failure>) -> Result<String, String> {
+        result.map_err(|failure| match failure {
+            Failure::Message(message) => message.to_owned(),
+            Failure::Cancelled => "cancelled".to_owned(),
+            Failure::NoProgress => "The update made no progress for 5 minutes and was stopped.".to_owned(),
+        })
+    }
+
+    #[tokio::test]
+    async fn a_failed_update_records_the_version_that_is_really_there() {
+        let (st, _rx) = crate::phase2a_tests::state();
+        let id = st.agent_install.start("claude", MODE_ADOPT, Some("2.1.0".into()), 0).unwrap();
+        assert_eq!(st.agent_install.with(&id, |job| job.value()).unwrap()["version"], "2.1.0");
+        st.agent_install.set_version(&id, Some("2.0.5".into()));
+        assert_eq!(st.agent_install.with(&id, |job| job.value()).unwrap()["version"], "2.0.5", "the row shows what the CLI really reports");
+        st.agent_install.set_version(&id, None);
+        assert!(st.agent_install.with(&id, |job| job.value()).unwrap()["version"].is_null(), "unknown stays null");
+    }
+
+    #[test]
+    fn percent_is_read_only_from_bytes_or_the_updaters_own_words() {
+        assert_eq!(parse_percent("43%"), Some(43.0));
+        assert_eq!(parse_percent("Downloading 43.5%"), Some(43.5));
+        assert_eq!(parse_percent("12.1/40.0 MB"), Some(30.25));
+        assert_eq!(parse_percent("3.0/4.0MB"), Some(75.0));
+        assert_eq!(parse_percent("100% done"), Some(100.0));
+        assert_eq!(parse_percent("added 1 package"), None);
+        assert_eq!(parse_percent("2/3 files"), None, "a bare ratio is not a size");
+        assert_eq!(parse_percent("150%"), None, "over 100 is not a percentage");
+    }
+
+    #[test]
+    fn folder_samples_ignore_the_baseline_and_count_growth_and_shrink() {
+        let mut baseline = None;
+        assert!(!folder_changed(&mut baseline, Some(100)), "the first sample is only the baseline");
+        assert!(!folder_changed(&mut baseline, Some(100)));
+        assert!(folder_changed(&mut baseline, Some(140)), "growth is evidence");
+        assert!(folder_changed(&mut baseline, Some(90)), "a shrinking folder is evidence too");
+        assert!(!folder_changed(&mut baseline, Some(90)));
+        let mut missing = None;
+        assert!(!folder_changed(&mut missing, None), "no folder yet is a baseline of zero");
+        assert!(folder_changed(&mut missing, Some(10)), "a folder that appears is a change");
+        assert!(folder_changed(&mut missing, None), "a folder that disappears is a change too");
+        assert!(!folder_changed(&mut missing, None));
+    }
+
+    #[test]
+    fn watched_folders_are_the_installers_own_not_the_sessions_folders() {
+        let row = |provider: &str| ROWS.iter().find(|row| row.provider == provider).unwrap();
+        let home = if cfg!(windows) {
+            PathBuf::from("C:\\Users\\someone")
+        } else {
+            PathBuf::from("/home/someone")
+        };
+        let codex = adopt_command(row("codex"), &home.join(".codex").join("packages").join("standalone").join("0.174.0").join("codex.exe"));
+        assert!(codex.watch.iter().any(|path| path.ends_with(Path::new("packages").join("standalone"))), "{:?}", codex.watch);
+        assert!(codex.watch.iter().all(|path| path != &home.join(".codex")), "never all of CODEX_HOME: {:?}", codex.watch);
+        let opencode = adopt_command(row("opencode"), &home.join(".opencode").join("bin").join("opencode"));
+        assert!(opencode.watch.iter().any(|path| path.ends_with(Path::new(".opencode").join("bin"))), "{:?}", opencode.watch);
+        assert!(opencode.watch.iter().all(|path| path != &home.join(".opencode")), "never all of .opencode: {:?}", opencode.watch);
+        let claude = adopt_command(row("claude"), &home.join(".local").join("bin").join("claude"));
+        assert!(claude.watch.iter().any(|path| path.ends_with(Path::new(".local").join("share").join("claude"))), "{:?}", claude.watch);
+        assert!(claude.watch.iter().all(|path| path != &home.join(".claude")), "never the session folder: {:?}", claude.watch);
+    }
+
+    #[test]
+    fn a_logged_line_keeps_no_terminal_codes_home_paths_or_tokens() {
+        let line = progress_line("saved /home/alice/.cache/x token=deadbeefcafe \u{1b}[32mok\u{1b}[0m").unwrap();
+        assert!(!line.contains("alice"), "{line}");
+        assert!(line.contains("~/.cache/x"), "{line}");
+        assert!(!line.contains("deadbeefcafe"), "{line}");
+        assert!(line.contains("ok"), "{line}");
+        let win = progress_line(r"check C:\Users\bob\AppData\Roaming\npm\claude.cmd").unwrap();
+        assert!(!win.contains("bob"), "{win}");
+        assert!(win.starts_with("check ~"), "{win}");
+        assert!(progress_line(&"x".repeat(500)).unwrap().chars().count() <= 200);
+    }
+
+    #[tokio::test]
+    async fn progress_events_are_capped_at_four_a_second_and_phase_changes_go_at_once() {
+        let (st, _rx) = crate::phase2a_tests::state();
+        let id = st.agent_install.start("codex", MODE_MANAGE, Some("1.6.0".into()), 1000).unwrap();
+        let mut emitted = 0;
+        for step in 1..=10 {
+            if st.agent_install.update_progress(&id, false, |job| job.bytes_received(step * 10, 1000)).is_some() {
+                emitted += 1;
+            }
+        }
+        assert_eq!(emitted, 1, "ten updates inside 250 ms are one event");
+        let phase = set_phase(&st, &id, "checking", None).expect("a phase change goes at once");
+        assert_eq!(phase["phase"], "checking");
+        let phase_at = phase["phaseStartedAt"].as_str().unwrap().to_owned();
+        assert!(phase_at.contains('T'), "{phase}");
+        tokio::time::sleep(Duration::from_millis(280)).await;
+        assert!(
+            st.agent_install.update_progress(&id, false, |job| job.bytes_received(500, 1000)).is_some(),
+            "after the interval the next update is sent"
+        );
+        let value = st.agent_install.with(&id, |job| job.value()).unwrap();
+        assert_eq!(value["percent"], 50.0);
+        assert_eq!(value["phase"], "checking");
+    }
+
+    #[tokio::test]
+    async fn a_fake_updater_that_redraws_with_carriage_returns_moves_percent_live() {
+        let _guard = LOCK.lock().await;
+        let _limits = Limits::set(Duration::from_secs(10), Duration::from_secs(30));
+        let (st, _rx) = crate::phase2a_tests::state();
+        let (command, dir) = fake_updater(
+            "percent",
+            "Start-Sleep -Milliseconds 500; [Console]::Out.Write('10%' + [char]13); Start-Sleep -Milliseconds 1600; [Console]::Out.Write('20%' + [char]13); Start-Sleep -Milliseconds 600",
+            "sleep 0.3; printf '10%%\\r'; sleep 1.6; printf '20%%\\r'; sleep 0.6",
+        );
+        let id = st.agent_install.start("claude", MODE_ADOPT, Some("2.0.0".into()), 0).unwrap();
+        let state = st.clone();
+        let job = id.clone();
+        let task = tokio::spawn(async move { result_text(run_update(&state, &job, &command).await) });
+        let deadline = Instant::now() + Duration::from_secs(25);
+        let mut seen: Vec<f64> = Vec::new();
+        while Instant::now() < deadline && !task.is_finished() {
+            if let Some(percent) = st.agent_install.with(&id, |job| job.value()["percent"].as_f64()).flatten() {
+                if seen.last() != Some(&percent) { seen.push(percent); }
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let result = task.await.unwrap();
+        assert!(result.is_ok(), "the fake updater exits cleanly: {result:?}");
+        assert!(seen.contains(&10.0) && seen.contains(&20.0), "percent moved live: {seen:?}");
+        assert!(
+            seen.iter().position(|value| *value == 10.0) < seen.iter().position(|value| *value == 20.0),
+            "10% came before 20%: {seen:?}"
+        );
+        let value = st.agent_install.with(&id, |job| job.value()).unwrap();
+        let log: Vec<&str> = value["log"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(log.contains(&"10%") && log.contains(&"20%"), "the redraws are in the log: {log:?}");
+        for key in ["startedAt", "phaseStartedAt", "lastActivityAt"] {
+            assert!(value[key].as_str().is_some_and(|at| at.contains('T')), "{key}: {value}");
+        }
+        assert_ne!(value["startedAt"], value["lastActivityAt"], "output moved lastActivityAt");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_silent_updater_becomes_stalled_then_fails_and_ends_its_tree() {
+        let _guard = LOCK.lock().await;
+        let _limits = Limits::set(Duration::from_millis(800), Duration::from_secs(15));
+        let (st, _rx) = crate::phase2a_tests::state();
+        let (command, dir) = fake_updater(
+            "silent",
+            "$p = [System.Diagnostics.Process]::Start('ping.exe', '-n 30 127.0.0.1'); $p.Id | Set-Content -Path '__PID__'; Start-Sleep -Seconds 30",
+            "sleep 30 >/dev/null 2>&1 & echo $! > '__PID__'; sleep 30",
+        );
+        let pidfile = dir.join("child.pid");
+        let script_text = std::fs::read_to_string(if cfg!(windows) { dir.join("updater.ps1") } else { dir.join("updater.sh") }).unwrap();
+        std::fs::write(if cfg!(windows) { dir.join("updater.ps1") } else { dir.join("updater.sh") }, script_text.replace("__PID__", &pidfile.display().to_string().replace('\\', "/"))).unwrap();
+        let old = dir.join("old-version.txt");
+        std::fs::write(&old, "2.0.0 working").unwrap();
+        let id = st.agent_install.start("claude", MODE_ADOPT, Some("2.1.0".into()), 0).unwrap();
+        let state = st.clone();
+        let job = id.clone();
+        let task = tokio::spawn(async move { result_text(run_update(&state, &job, &command).await) });
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut saw_stalled = false;
+        while Instant::now() < deadline && !task.is_finished() {
+            if st.agent_install.with(&id, |job| job.value()["stalled"] == true).unwrap_or(false) {
+                saw_stalled = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        assert!(saw_stalled, "the job reported stalled before it failed");
+        let result = task.await.unwrap();
+        assert_eq!(result, Err("The update made no progress for 5 minutes and was stopped.".to_owned()));
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "2.0.0 working", "the old copy is untouched");
+        let pid: u32 = std::fs::read_to_string(&pidfile).ok().and_then(|text| text.trim().parse().ok()).unwrap_or(0);
+        assert!(pid > 0, "the fake updater started its child before going silent");
+        assert!(wait_pid_gone(pid, Duration::from_secs(6)).await, "the updater's child process was ended with the tree (pid {pid})");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn stop_ends_the_whole_process_tree_of_an_updater() {
+        let _guard = LOCK.lock().await;
+        let _limits = Limits::set(Duration::from_secs(20), Duration::from_secs(60));
+        let (st, _rx) = crate::phase2a_tests::state();
+        let (mut command, dir) = fake_updater(
+            "stop",
+            "[Console]::Out.Write('10%' + [char]13); $p = [System.Diagnostics.Process]::Start('ping.exe', '-n 30 127.0.0.1'); $p.Id | Set-Content -Path '__PID__'; Start-Sleep -Seconds 30",
+            "printf '10%%\\r'; sleep 30 >/dev/null 2>&1 & echo $! > '__PID__'; sleep 30",
+        );
+        let pidfile = dir.join("child.pid");
+        let path = if cfg!(windows) { dir.join("updater.ps1") } else { dir.join("updater.sh") };
+        let script_text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, script_text.replace("__PID__", &pidfile.display().to_string().replace('\\', "/"))).unwrap();
+        let watch = dir.join("watch");
+        std::fs::create_dir_all(&watch).unwrap();
+        command.watch = vec![watch];
+        let id = st.agent_install.start("claude", MODE_ADOPT, Some("2.1.0".into()), 0).unwrap();
+        let state = st.clone();
+        let job = id.clone();
+        let task = tokio::spawn(async move { result_text(run_update(&state, &job, &command).await) });
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let pid: u32 = loop {
+            if let Some(pid) = std::fs::read_to_string(&pidfile).ok().and_then(|text| text.trim().parse().ok()) {
+                break pid;
+            }
+            assert!(Instant::now() < deadline, "the fake updater never started its child");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        st.agent_install.cancel_signal(&id).unwrap().store(true, Ordering::SeqCst);
+        let result = tokio::time::timeout(Duration::from_secs(8), task).await.expect("Stop ends the updater promptly").unwrap();
+        assert_eq!(result, Err("cancelled".to_owned()));
+        assert!(wait_pid_gone(pid, Duration::from_secs(6)).await, "Stop ended the updater's child process too (pid {pid})");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn growth_of_the_watched_folder_is_evidence_when_the_updater_prints_nothing() {
+        let _guard = LOCK.lock().await;
+        // No silence or stall can fire in this test: the point is that the
+        // updater prints nothing, so only watched-folder growth can move
+        // `lastActivityAt`.
+        let _limits = Limits::set(Duration::from_secs(60), Duration::from_secs(120));
+        let (st, _rx) = crate::phase2a_tests::state();
+        let dir = temp_dir("growth");
+        let watch = dir.join("watch");
+        std::fs::create_dir_all(&watch).unwrap();
+        let growing = watch.join("download.part");
+        #[cfg(windows)]
+        let command = {
+            let script = dir.join("updater.cmd");
+            let mut body = String::from("@echo off\r\n");
+            for _ in 0..4 {
+                body.push_str(&format!("echo x>>\"{}\"\r\n", growing.display()));
+                body.push_str("ping -n 2 127.0.0.1 >nul\r\n");
+            }
+            std::fs::write(&script, body).unwrap();
+            Adopt { program: PathBuf::from("cmd.exe"), args: vec!["/d".into(), "/c".into(), script.to_string_lossy().into_owned()], env: vec![], refusal: None, watch: vec![watch.clone()] }
+        };
+        #[cfg(unix)]
+        let command = {
+            let script = dir.join("updater.sh");
+            std::fs::write(&script, format!("#!/bin/sh\nfor i in 1 2 3 4; do printf x >> '{}'; sleep 0.7; done\n", growing.display())).unwrap();
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            Adopt { program: script, args: vec![], env: vec![], refusal: None, watch: vec![watch.clone()] }
+        };
+        let id = st.agent_install.start("claude", MODE_ADOPT, Some("2.1.0".into()), 0).unwrap();
+        let state = st.clone();
+        let job = id.clone();
+        let result = tokio::time::timeout(Duration::from_secs(30), run_update(&state, &job, &command)).await.expect("the updater ends");
+        let result = result_text(result);
+        assert_eq!(result, Ok(String::new()), "the silent updater exits cleanly: {result:?}");
+        let value = st.agent_install.with(&id, |job| job.value()).unwrap();
+        assert_ne!(value["startedAt"], value["lastActivityAt"], "folder growth moved lastActivityAt");
+        assert_eq!(value["log"], json!([]), "the updater printed nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

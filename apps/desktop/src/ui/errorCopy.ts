@@ -4,6 +4,8 @@
 // sentence, an optional recovery action and a tone. Unknown input always falls
 // back to a generic sentence with a retry, and the raw text is never the title.
 
+import { limitResetTime } from './usageLimitSend'
+
 export type FriendlyErrorTone = 'attention' | 'failure' | 'info'
 
 export type FriendlyErrorActionKind = 'sign-in' | 'rescan' | 'retry' | 'open-settings' | 'open-logs' | 'update-agent' | 'new-conversation' | 'hand-over'
@@ -338,7 +340,7 @@ export function queueErrorText(raw: string): string {
 /** A durable usage-limit state; missing or invalid resets never promise a retry. */
 export function usageLimitLabel(reset: unknown): string {
   const date = typeof reset === 'string' ? new Date(reset) : null
-  return date && Number.isFinite(date.getTime()) ? `Limited until ${date.toLocaleString()}` : 'Limited — try again later'
+  return date && Number.isFinite(date.getTime()) ? `Limited until ${limitResetTime(reset as string)}` : 'Limited, try again later'
 }
 
 /** The text of a caught failure: an Error's message or a non-empty string, else `fallback`. One helper for every page (audit F6, 29 November 2026). */

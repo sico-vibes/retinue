@@ -1587,8 +1587,8 @@ pub(crate) fn workplace_instructions(st: &AppState, agent: &Value) -> Option<Str
     if !workplace_on(agent) { return None; }
     enabled_link(st)?;
     let opening = match last_name(st) {
-        Some(name) => format!("The owner's computer, {name}, is your workplace, not a tool you may get around to using."),
-        None => "The owner's computer is your workplace, not a tool you may get around to using.".to_owned(),
+        Some(name) => format!("The owner's computer, {name}, is your workplace for this conversation."),
+        None => "The owner's computer is your workplace for this conversation.".to_owned(),
     };
     Some([
         "## Your workplace",

@@ -4,6 +4,7 @@ import type { DaemonEvent } from '../types'
 
 class FakeWebSocket {
   static instances: FakeWebSocket[] = []
+  static autoClose = false
   readonly url: string
   readonly sent: string[] = []
   onopen: (() => void) | null = null
@@ -14,6 +15,7 @@ class FakeWebSocket {
   constructor(url: string) {
     this.url = url
     FakeWebSocket.instances.push(this)
+    if (FakeWebSocket.autoClose) queueMicrotask(() => this.onclose?.())
   }
 
   send(data: string) { this.sent.push(data) }
@@ -27,10 +29,12 @@ const originalFetch = globalThis.fetch
 
 beforeEach(() => {
   FakeWebSocket.instances = []
+  FakeWebSocket.autoClose = false
   vi.stubGlobal('WebSocket', FakeWebSocket)
 })
 
 afterEach(() => {
+  FakeWebSocket.autoClose = false
   vi.stubGlobal('WebSocket', originalWebSocket)
   vi.stubGlobal('fetch', originalFetch)
   vi.restoreAllMocks()
@@ -117,5 +121,131 @@ describe('webTauri replay.gap resync', () => {
     expect(fetchMock).toHaveBeenCalledWith('/v1/rpc', expect.objectContaining({ method: 'POST' }))
 
     unlisten()
+  })
+})
+
+describe('webTransport early probe (29 December 2026, T3 PR 64147)', () => {
+  it('reconnects during the backoff once the cheap probe answers', async () => {
+    vi.resetModules()
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ signedIn: true, session: { id: 's' } }) })))
+      const { openEvents } = await import('./webTransport')
+      const stop = openEvents({ onEvent: () => undefined, onStatus: () => undefined, onResync: () => undefined }, () => 0)
+      const first = FakeWebSocket.instances[0]!
+      first.emitOpen()
+      first.onclose?.()
+      await vi.advanceTimersByTimeAsync(1100)
+      expect(FakeWebSocket.instances).toHaveLength(2)
+      const second = FakeWebSocket.instances[1]!
+      // Not opened, so the attempt count keeps growing: the next wait is 2 s.
+      second.onclose?.()
+      // The probe answers at about 1 s with jitter, before the 2 s backoff ends.
+      await vi.advanceTimersByTimeAsync(1300)
+      expect(FakeWebSocket.instances).toHaveLength(3)
+      // The cleared backoff timer does not open a fourth socket later.
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(FakeWebSocket.instances).toHaveLength(3)
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the backoff when the probe is refused as a sign-in', async () => {
+    vi.resetModules()
+    vi.useFakeTimers()
+    try {
+      let refuse = false
+      vi.stubGlobal('fetch', vi.fn(async () => {
+        if (refuse) return { ok: false, status: 401, json: async () => ({ signedIn: false }) }
+        return { ok: true, status: 200, json: async () => ({ signedIn: true, session: { id: 's' } }) }
+      }))
+      const { openEvents } = await import('./webTransport')
+      const stop = openEvents({ onEvent: () => undefined, onStatus: () => undefined, onResync: () => undefined }, () => 0)
+      const first = FakeWebSocket.instances[0]!
+      first.emitOpen()
+      first.onclose?.()
+      await vi.advanceTimersByTimeAsync(1100)
+      expect(FakeWebSocket.instances).toHaveLength(2)
+      const second = FakeWebSocket.instances[1]!
+      // Not opened: the second wait is 2 s.
+      second.onclose?.()
+      await vi.advanceTimersByTimeAsync(0)
+      refuse = true
+      await vi.advanceTimersByTimeAsync(1300)
+      expect(FakeWebSocket.instances).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(800)
+      expect(FakeWebSocket.instances).toHaveLength(3)
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('stops probing while the page is hidden', async () => {
+    vi.resetModules()
+    vi.useFakeTimers()
+    try {
+      const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ signedIn: true, session: { id: 's' } }) }))
+      vi.stubGlobal('fetch', fetchMock)
+      const { openEvents } = await import('./webTransport')
+      const stop = openEvents({ onEvent: () => undefined, onStatus: () => undefined, onResync: () => undefined }, () => 0)
+      const first = FakeWebSocket.instances[0]!
+      first.emitOpen()
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+      try {
+        first.onclose?.()
+        await vi.advanceTimersByTimeAsync(120_000)
+        // Only the close's own `me()` check ran; no probe was sent while hidden.
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+      } finally {
+        Object.defineProperty(document, 'hidden', { value: false, configurable: true })
+      }
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('caps early probes to the first minute after a loss, then only normal backoff, and restarts on a wake', async () => {
+    vi.resetModules()
+    vi.useFakeTimers()
+    try {
+      let probes = 0
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === '/web/me' && init?.method === 'GET') {
+          probes += 1
+          return { ok: false, status: 503, json: async () => ({}) }
+        }
+        return { ok: true, status: 200, json: async () => ({ signedIn: true, session: { id: 's' } }) }
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      const { openEvents } = await import('./webTransport')
+      const stop = openEvents({ onEvent: () => undefined, onStatus: () => undefined, onResync: () => undefined }, () => 0)
+      const first = FakeWebSocket.instances[0]!
+      first.emitOpen()
+      first.onclose?.()
+      await vi.advanceTimersByTimeAsync(0)
+      FakeWebSocket.autoClose = true
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(probes).toBeGreaterThan(5)
+      await vi.advanceTimersByTimeAsync(32_000) // 62 s after the loss
+      const atClose = probes
+      expect(atClose).toBeGreaterThan(10)
+      const socketsAtClose = FakeWebSocket.instances.length
+      await vi.advanceTimersByTimeAsync(180_000)
+      expect(probes, 'no early probes after the first minute').toBe(atClose)
+      expect(FakeWebSocket.instances.length, 'the normal backoff still retries').toBeGreaterThan(socketsAtClose)
+      // Coming back to the page opens a fresh window.
+      await vi.advanceTimersByTimeAsync(0)
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(probes, 'probes resume after a wake').toBeGreaterThan(atClose)
+      stop()
+    } finally {
+      FakeWebSocket.autoClose = false
+      vi.useRealTimers()
+    }
   })
 })

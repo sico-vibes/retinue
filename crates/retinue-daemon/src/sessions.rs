@@ -43,6 +43,8 @@ pub(crate) fn session_get(st:&AppState,p:&Value)->Result<Value,DispatchError>{
     // 14 December 2026: the detail carries the daemon's Settled rule too, so an
     // open conversation and the sidebar cannot disagree.
     settled::apply(&mut row, Utc::now());
+    let provider = row["provider"].as_str().unwrap_or("").to_owned();
+    crate::problem::decorate_session_row(&mut row, &provider);
     Ok(row)
 }
 
@@ -73,7 +75,34 @@ fn session_get_page(st:&AppState,id:&str,before:Option<&str>,page:&Value)->Resul
     })?;
     shared_settings::effective_session_modes(st, std::slice::from_mut(&mut session));
     settled::apply(&mut session, Utc::now());
+    let provider = session["provider"].as_str().unwrap_or("").to_owned();
+    crate::problem::decorate_session_row(&mut session, &provider);
     Ok(session)
+}
+
+/// `turn.dismiss`: records or clears `dismissedAt` on a turn that ended in error
+/// or was cancelled. It changes presentation only: no retry, no state change,
+/// and the row stays in the conversation.
+pub(crate) async fn turn_dismiss(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
+    let sid = p["sessionId"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| derr("invalid_argument", "sessionId is required", StatusCode::BAD_REQUEST))?;
+    let tid = p["turnId"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| derr("invalid_argument", "turnId is required", StatusCode::BAD_REQUEST))?;
+    let dismissed = p["dismissed"].as_bool().ok_or_else(|| derr("invalid_argument", "dismissed must be true or false", StatusCode::BAD_REQUEST))?;
+    machines::refuse_if_moved_id(st, sid)?;
+    let Some(state) = st.db.turn_state_of(sid, tid).map_err(|error| derr("internal", &error.to_string(), StatusCode::INTERNAL_SERVER_ERROR))? else {
+        return Err(derr("not_found", "turn not found in this conversation", StatusCode::NOT_FOUND));
+    };
+    if !matches!(state.as_str(), "error" | "failed" | "cancelled") {
+        return Err(derr("conflict", "Only a failed or cancelled turn can be dismissed.", StatusCode::CONFLICT));
+    }
+    let current = st.db.turn_data(tid).unwrap_or(Value::Null);
+    let dismissed_at = if dismissed {
+        current["dismissedAt"].as_str().map(str::to_owned).map(Value::String).unwrap_or_else(|| json!(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)))
+    } else {
+        Value::Null
+    };
+    st.db.merge_turn_data(tid, &json!({"dismissedAt": dismissed_at.clone()})).map_err(|error| derr("internal", &error.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
+    if let Ok(summary) = st.db.session_event_summary(sid) { st.emit("session.changed", summary).await; }
+    Ok(json!({"ok": true, "dismissedAt": dismissed_at}))
 }
 
 /// `tool.detail`: the stored `detail` of one tool call, for a row a bounded

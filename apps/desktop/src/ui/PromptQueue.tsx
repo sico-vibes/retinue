@@ -7,6 +7,8 @@ import type { QueuedPrompt, Session } from '../types'
 import { moveMenuFocus, usePopoverDismiss } from './ComposerControls'
 import { SEND_LATER_MAX_MS, SEND_LATER_MIN_MS, describeDue, queueRowText, sendLaterPresets, toLocalInputValue } from './queueFormat'
 import { useThemePacks } from './themePacks'
+import { useEntityNoun } from './vocabulary'
+import { ComposerLimit, type LimitLine } from './LimitLine'
 import { composerPillFor, thinkingLoaderFor, useIndicatorClock } from './turnIndicators'
 import { useThinkingLoaders } from './thinkingPrefs'
 import './designmeScope.css'
@@ -147,16 +149,6 @@ export function QueueBanner({ items, sessionBusy, steer = false, waitNote, botNa
 }
 
 /** A conversation waiting for its usage limit. The daemon owns the timer; the actions exist only where it offers them. */
-export interface LimitLine {
-  /** The reset time as the owner reads it ("2:00 AM"), or null when the provider gave none. */
-  at: string | null
-  /** Whether the employee continues on its own at the reset. */
-  resumes: boolean
-  snoozed?: boolean
-  onResumeAtReset?: (on: boolean) => void
-  onSnooze?: (on: boolean) => void
-}
-
 /**
  * The composer's own status: one line inside the composer card, then the
  * waiting messages as rows above the box. It renders nothing at all while there
@@ -196,6 +188,7 @@ export function ComposerStatus({ items, paused, sessionBusy, notice, queueError,
   editing?: { id: string; onCancel: () => void } | null
   onResume: () => void
 }) {
+  const noun = useEntityNoun()
   const { active } = useThemePacks()
   const loaderMode = useThinkingLoaders()
   // While the agent works, the conversation's working line says so (owner, 23 December 2026: one loader, never two at once).
@@ -207,17 +200,16 @@ export function ComposerStatus({ items, paused, sessionBusy, notice, queueError,
   const retrying = items.some((item) => item.kind === 'retry')
   const interrupt = sessionBusy && onInterrupt && !editing
   const showWaiting = !!waiting && waiting.count > 0 && !sessionBusy
-  const line = !!(activity || limit || editing || interrupt || paused || resuming || retrying || notice || queueError || showWaiting || quiet)
-  if (!items.length && !line) return null
-  const armed = !!limit && limit.resumes && !limit.snoozed
+  const line = !!(activity || editing || interrupt || paused || resuming || retrying || notice || queueError || showWaiting || quiet)
+  if (!items.length && !line && !limit) return null
   return <div className="composer-status" role="group" aria-label="Delivery status">
+    {limit && <ComposerLimit limit={limit} disabled={disabled} noun={noun} />}
     {line && <div className="composer-status-line">
       {activity && <Suspense fallback={null}>
         <div className="composer-live-status dm-retinue" data-style="studio" data-activity={activity.activity}>
           <StatusPill state={activity.state} label={ACTIVITY_LABELS[activity.state]} meta={`${activity.seconds}s into turn`} mark={loader ? <ThinkingLoader id={loader} /> : undefined} markKey={loader ?? ''} />
         </div>
       </Suspense>}
-      {limit && <span className="composer-status-limit" role="status"><b>Usage limit</b> · {limit.at ? `${armed ? 'resumes' : 'resets'} ${limit.at}` : 'reset time unknown'}{limit.snoozed ? ' · snoozed' : ''}</span>}
       {editing && <span className="composer-status-editing" role="status">Editing a queued message<button type="button" className="queue-link" onClick={editing.onCancel}>Cancel</button></span>}
       {quiet && <span className="composer-status-quiet" role="status">{quiet}</span>}
       {showWaiting && <Waiting waiting={waiting!} disabled={disabled} />}
@@ -225,8 +217,6 @@ export function ComposerStatus({ items, paused, sessionBusy, notice, queueError,
       {retrying && <span className="composer-status-retry" role="status">Retrying automatically{onCancelRetry && <button type="button" className="queue-link" disabled={disabled} onClick={onCancelRetry}>Cancel</button>}</span>}
       {queueError ? <span className="composer-status-feedback composer-file-error" role="alert">{queueError}</span> : notice && <span className="composer-status-feedback composer-status-note" title={notice} role="status">{notice}</span>}
       <span className="composer-status-end">
-        {limit?.onResumeAtReset && limit.at && <button type="button" className="queue-link" disabled={disabled} aria-label={limit.resumes ? 'Cancel automatic resume' : undefined} onClick={() => limit.onResumeAtReset?.(!limit.resumes)}>{limit.resumes ? 'Cancel' : 'Resume at reset'}</button>}
-        {limit?.onSnooze && limit.resumes && limit.at && <button type="button" className="queue-link" disabled={disabled} onClick={() => limit.onSnooze?.(!limit.snoozed)}>{limit.snoozed ? 'Wake now' : 'Snooze'}</button>}
         {interrupt && <button type="button" className="queue-link composer-status-interrupt" disabled={disabled} onClick={onInterrupt} title="Stops what the employee is doing now, then sends this message as a new one. Work already done is kept.">Stop and send instead</button>}
       </span>
     </div>}

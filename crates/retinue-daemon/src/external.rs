@@ -1691,8 +1691,6 @@ pub(crate) fn conversation_items(detail: &Value, keep_tool_detail: bool) -> Vec<
 /// 30,000 tokens for one read), and how many messages it has without a limit.
 const READ_CONVERSATION_MAX_BYTES: usize = 48 * 1024;
 const READ_CONVERSATION_LIMIT: usize = 20;
-/// How much of each message `detail: "summary"` keeps.
-const SUMMARY_CHARS: usize = 400;
 
 /// One page of a conversation's items, oldest first, with what the caller needs
 /// to read the rest (wave 3, `docs/plans/nod-adoption-plan.md`, idea 8).
@@ -1751,20 +1749,23 @@ pub(crate) fn conversation_page(items: Vec<Value>, after: Option<&str>, before: 
 
 fn read_conversation(st: &AppState, args: &Value) -> ToolResult {
     let (id, _) = require_session(st, args)?;
-    let limit = count_arg(args, "limit", READ_CONVERSATION_LIMIT, 200);
-    let summary = match text_arg(args, "detail") {
-        None | Some("full") => false,
-        Some("summary") => true,
-        Some(_) => return Err("detail must be summary or full.".to_owned()),
-    };
-    let detail = st.db.session_detail(&id).map_err(|_| "That conversation was not found.".to_owned())?;
-    let mut items = conversation_items(&detail, false);
-    if summary {
-        for item in &mut items {
-            if let Some(text) = item["text"].as_str().map(|text| cap(text, SUMMARY_CHARS)) { item["text"] = json!(text); }
-        }
+    // 29 December 2026 (lane C): one compact reader for every surface. A caller
+    // that passes `detail` (or a message cursor) gets the old item page; a
+    // caller that does not gets the default `answers` view.
+    let legacy = args.get("detail").is_some_and(|value| !value.is_null())
+        || text_arg(args, "afterMessageId").is_some()
+        || text_arg(args, "beforeMessageId").is_some();
+    if legacy {
+        let limit = count_arg(args, "limit", READ_CONVERSATION_LIMIT, 200);
+        let summary = match text_arg(args, "detail") {
+            None | Some("full") => false,
+            Some("summary") => true,
+            Some(_) => return Err("detail must be summary or full.".to_owned()),
+        };
+        return crate::session_reader::read_legacy(st, &id, text_arg(args, "afterMessageId"), text_arg(args, "beforeMessageId"), limit, summary, READ_CONVERSATION_MAX_BYTES, false);
     }
-    conversation_page(items, text_arg(args, "afterMessageId"), text_arg(args, "beforeMessageId"), limit, READ_CONVERSATION_MAX_BYTES)
+    let read_args = crate::session_reader::ReadArgs::parse(args, crate::session_reader::View::Answers, false)?;
+    crate::session_reader::read(st, &id, &read_args)
 }
 
 /// The metrics of a conversation's last `last` turns, oldest first. Unknown values are left out.

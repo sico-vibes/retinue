@@ -805,6 +805,87 @@ pub fn redact_result_with(method: &str, result: &Value, options: &RedactOptions,
         // The rows are events, so the event policy decides about each of them.
         "events.replay" => return redact_replay(result, options),
         "session.get" => redact_node(result, &mut Vec::new(), options),
+        // 29 December 2026 (lane C): `session.read` promises `approxTokens`, a
+        // count. The sensitive-key filter (built to catch `token` values) would
+        // drop it by name, so the count is put back after the field walk.
+        "session.read" => {
+            let machine_rows = options.keeps_tool_rows();
+            let mut redacted = redact_node(result, &mut Vec::new(), options);
+            if let Some(target) = redacted.as_object_mut() {
+                if let Some(count) = result.get("approxTokens") {
+                    target.insert("approxTokens".to_owned(), count.clone());
+                }
+                // Attachment paths are a file name only, as `session.get` does.
+                if let Some(items) = target.get_mut("messages").and_then(Value::as_array_mut) {
+                    for item in items.iter_mut() {
+                        if let Some(images) = item.get_mut("images").and_then(Value::as_array_mut) {
+                            for image in images.iter_mut() {
+                                if let Some(path) = image["path"].as_str() { image["path"] = json!(file_name_of(path)); }
+                            }
+                        }
+                    }
+                }
+                // What a machine link keeps (a real title, command and output)
+                // becomes generic for a phone or browser, as `session.get` does;
+                // an error row keeps only its public first line there, and for a
+                // machine a host path inside a command, output or detail is cut
+                // to its last two segments.
+                let cut_path = |value: &Value| -> Value {
+                    match value.as_str() {
+                        Some(text) => Value::String(reduced_preview(text)),
+                        None => value.clone(),
+                    }
+                };
+                if let Some(items) = target.get_mut("messages").and_then(Value::as_array_mut) {
+                    for item in items.iter_mut() {
+                        let is_tool = item["role"] == "tool" || item["kind"] == "tool";
+                        let is_error = item["role"] == "error";
+                        if is_tool {
+                            if !machine_rows {
+                                if let Some(map) = item.as_object_mut() {
+                                    map.remove("command");
+                                    map.remove("output");
+                                    if map.contains_key("title") { map.insert("title".to_owned(), json!("Tool")); }
+                                    // The text line was built from the tool's own
+                                    // title or command; a phone sees the generic
+                                    // word only, as `session.get` does.
+                                    map.insert("text".to_owned(), json!("Tool"));
+                                }
+                            } else if let Some(map) = item.as_object_mut() {
+                                for field in ["command", "output"] {
+                                    if let Some(text) = map.get(field) { let reduced = cut_path(text); map.insert(field.to_owned(), reduced); }
+                                }
+                            }
+                        }
+                        if is_error {
+                            if !machine_rows {
+                                if let Some(text) = item["text"].as_str() {
+                                    let first = text.split('\n').next().unwrap_or(text).to_owned();
+                                    item["text"] = json!(first);
+                                }
+                            } else if let Some(text) = item["text"].as_str() {
+                                item["text"] = json!(reduced_preview(text));
+                            }
+                        }
+                    }
+                }
+                if let Some(turns) = target.get_mut("turns").and_then(Value::as_array_mut) {
+                    for turn in turns {
+                        if let Some(steps) = turn.get_mut("steps").and_then(Value::as_array_mut) {
+                            for step in steps.iter_mut().filter(|step| step.get("title").is_some()) {
+                                if !machine_rows { step["title"] = json!("Tool"); }
+                            }
+                        }
+                    }
+                }
+                if let Some(steps) = target.get_mut("steps").and_then(Value::as_array_mut) {
+                    for step in steps.iter_mut().filter(|step| step.get("title").is_some()) {
+                        if !machine_rows { step["title"] = json!("Tool"); }
+                    }
+                }
+            }
+            redacted
+        }
         "session.list"
         | "agent.get"
         | "agent.list"

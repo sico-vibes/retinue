@@ -13,6 +13,7 @@ import { rpc } from '../tauri'
 import { TAIL_LINES, lastLine, maskSecrets, outputStreaming, tailOf, useActivityProvider } from './liveOutput'
 import './ActivityDetails.css'
 import { WorkingMark } from './WorkingMark'
+import { LivePlanSteps, liveStepFor, type LivePlan } from './TurnPlan'
 import type { TurnActivity } from './turnIndicators'
 import type { DoingKind } from './doingNow'
 
@@ -179,7 +180,8 @@ function StepDetail({ item, detail: fetched, onDiff }: { item: ConversationItem;
   const diff = text(detail.diff)
   const isCommand = activityCategory(item) === 'command'
   const waitingNote = running && isCommand && !output ? outputStreaming(provider).note : null
-  if (!blocks.length && !diff && !safeOutput && !waitingNote) return <p className="activity-step-empty">The agent did not report details for this step.</p>
+  const cleared = clearedOutput(item, detail)
+  if (!blocks.length && !diff && !safeOutput && !waitingNote && !cleared) return <p className="activity-step-empty">The agent did not report details for this step.</p>
   return <div className="activity-step-detail">
     {blocks.filter((block) => ['Command', 'Tool', 'Input', 'Query', 'Pattern', 'URL', 'Path', 'Progress'].includes(block.label)).map((block) => <div key={block.label} className="activity-step-block">
       <span>{block.label}</span>
@@ -187,6 +189,7 @@ function StepDetail({ item, detail: fetched, onDiff }: { item: ConversationItem;
     </div>)}
     {safeOutput && <OutputBlock value={safeOutput.text} running={running} />}
     {waitingNote && <p className="activity-step-note">{waitingNote}</p>}
+    {cleared && <p className="activity-step-note">{cleared}</p>}
     {blocks.filter((block) => !['Command', 'Tool', 'Input', 'Query', 'Pattern', 'URL', 'Path', 'Progress'].includes(block.label)).map((block) => <div key={block.label} className="activity-step-block">
       <span>{block.label}</span>
       {block.mono ? <pre>{block.value}</pre> : <p>{block.value}</p>}
@@ -195,6 +198,14 @@ function StepDetail({ item, detail: fetched, onDiff }: { item: ConversationItem;
     {hidden && <small className="activity-step-note">Possible keys and passwords are hidden here. The agent's full output is unchanged.</small>}
     {diff && <div className="activity-step-block"><span>Diff</span><pre className="diff">{diff}</pre>{onDiff && <button type="button" className="ghost-button small" onClick={() => onDiff(text(detail.path) ?? 'Reported change', diff)}>Open diff</button>}</div>}
   </div>
+}
+
+/** Old output the owner chose to clear (Settings › Chat › Old step output): the step stays, and says what is gone. */
+function clearedOutput(item: ConversationItem, detail: JsonRecord): string | null {
+  const row = detail.outputRemoved === true ? detail : item.activity as JsonRecord | undefined
+  if (row?.outputRemoved !== true) return null
+  const bytes = typeof row.outputBytes === 'number' ? row.outputBytes : 0
+  return `The output was cleared to save space${bytes >= 1000 ? ` (${bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} MB` : `${Math.round(bytes / 1000)} KB`})` : ''}.`
 }
 
 /** The step's title as a line: a bold verb, the target (monospace for a command, path or pattern), and an edit's size. */
@@ -278,17 +289,19 @@ function ThoughtDisclosure({ thought }: { thought: TurnThought }) {
 }
 
 /** "Ran 3 commands · used 2 tools", collapsed, under the reply it belongs to. */
-export function ActivitySummaryLine({ group, onDiff, thought, live }: { group: ActivityGroup; onDiff?: (path: string, content: string) => void; /** The newest thought of this turn, when the owner shows thinking. */ thought?: TurnThought | null; /** The turn is running and this is its newest group: the line is also the working line (owner, 3 December 2026), so the conversation shows one row, not two. */ live?: { label: string; kind: DoingKind | null; since: string | null; activity?: TurnActivity | null } | null }) {
-  const [open, setOpen] = useState(false)
+export function ActivitySummaryLine({ group, onDiff, thought, live }: { group: ActivityGroup; onDiff?: (path: string, content: string) => void; /** The newest thought of this turn, when the owner shows thinking. */ thought?: TurnThought | null; /** The turn is running and this is its newest group: the line is also the working line (owner, 3 December 2026), so the conversation shows one row, not two. */ live?: { label: string; kind: DoingKind | null; since: string | null; activity?: TurnActivity | null; /** The turn's task list: this line names its step and opens to it. */ plan?: LivePlan | null } | null }) {
+  const [ownOpen, setOwnOpen] = useState(false)
+  const plan = live?.plan ?? null
+  const open = plan ? plan.open : ownOpen
   // A settled turn's thinking is its own line, "Thought for N s", not a clause (owner, 13 December 2026, after chatcn).
   const summary = group.runningTitle ? `Working · ${activitySummary(group)}` : activitySummary(group)
   // Owner, 14 November 2026: while a bot is making an image, the chat shows a placeholder where it will appear.
   const making = group.items.filter((entry) => isMakingImage(entry))
   const line = <section className={`activity-summary${group.failed ? ' has-failed' : ''}${open ? ' open' : ''}`}>
     {thought && !group.runningTitle && <ThoughtDisclosure thought={thought} />}
-    <button type="button" className="activity-summary-toggle" aria-expanded={open} title={live ? summary : undefined} onClick={() => setOpen((value) => !value)}>
+    <button type="button" className="activity-summary-toggle" aria-expanded={open} title={live ? summary : undefined} onClick={plan ? plan.onToggle : () => setOwnOpen((value) => !value)}>
       {/* While it is the working line it says one thing; what was done so far is one press away, and is counted once the turn ends. */}
-      {live ? <WorkingMark label={live.label} kind={live.kind} since={live.since} activity={live.activity ?? null} turnId={group.turnId} /> : <span className="activity-summary-clauses" title={summary}>
+      {live ? <WorkingMark label={live.label} kind={live.kind} since={live.since} activity={live.activity ?? null} turnId={group.turnId} step={liveStepFor(plan)} /> : <span className="activity-summary-clauses" title={summary}>
         {[
           ...(group.runningTitle ? [<span key="working">Working</span>] : []),
           ...activityClauses(group).map((clause) => { const Icon = CLAUSE_ICON[clause.kind]; return <span key={clause.kind} className="activity-summary-clause">{Icon && <Icon size={12} aria-hidden="true" />}{clause.text}</span> }),
@@ -297,6 +310,7 @@ export function ActivitySummaryLine({ group, onDiff, thought, live }: { group: A
       </span>}
       {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
     </button>
+    {open && plan && <LivePlanSteps live={plan} />}
     {open && <GroupedSteps items={group.items} onDiff={onDiff} />}
   </section>
   return making.length ? <>{line}<div className="image-making-strip">{making.map((entry) => <ImageMakingCard key={entry.id} since={String(entry.activity?.startedAt ?? entry.activity?.createdAt ?? '')} />)}</div></> : line

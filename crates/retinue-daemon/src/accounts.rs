@@ -139,6 +139,10 @@ fn signed_in(account: &Option<retinue_runtime::AccountInfo>, runtime: Option<&Va
 
 /// `account.check`: ask the CLI again for one account and remember the answer.
 pub async fn check_account(st: &AppState, id: &str) -> Result<Value, DispatchError> {
+    check_account_with(st, id, true).await
+}
+
+async fn check_account_with(st: &AppState, id: &str, poll_on_sign_in: bool) -> Result<Value, DispatchError> {
     let row = st.db.account_get(id).map_err(|_| derr("internal", "Could not read the account.", StatusCode::INTERNAL_SERVER_ERROR))?.ok_or_else(|| derr("not_found", "Account not found.", StatusCode::NOT_FOUND))?;
     let provider = row["provider"].as_str().unwrap_or("").to_owned();
     let dir = data_dir(st)?;
@@ -147,7 +151,14 @@ pub async fn check_account(st: &AppState, id: &str) -> Result<Value, DispatchErr
     let account = read_one(&provider, &folder, runtime.as_ref()).await;
     let bots = st.db.account_bots(id).map_err(agent_error)?;
     let signed = signed_in(&account, runtime.as_ref());
+    let was_signed = remembered(id)["signedIn"].as_bool() == Some(true);
     remember(id, account.as_ref().and_then(|a| a.label.as_deref()), account.as_ref().and_then(|a| a.plan.as_deref()), signed);
+    // A sign-in that succeeded (checked from outside, e.g. after a terminal
+    // login) reads that account's usage at once, past any backoff.
+    if poll_on_sign_in && signed && !was_signed {
+        let (st, provider, id) = (st.clone(), provider.clone(), id.to_owned());
+        tokio::spawn(async move { crate::quota_poll::poll_after_sign_in(&st, &provider, &id).await; });
+    }
     Ok(json!({
         "account": {
             "id": row["id"], "provider": provider, "name": row["name"],
@@ -177,7 +188,12 @@ pub(crate) fn sign_in_environment(st: &AppState, id: &str, provider: &str) -> Re
 /// shows who is signed in. The window hears of it through the flow's own
 /// `account.signIn.changed` (`succeeded`).
 pub(crate) async fn refresh_after_sign_in(st: &AppState, id: &str) {
-    let _ = check_account(st, id).await;
+    if check_account_with(st, id, false).await.is_ok() {
+        if let Ok(Some(row)) = st.db.account_get(id) {
+            let provider = row["provider"].as_str().unwrap_or("").to_owned();
+            crate::quota_poll::poll_after_sign_in(st, &provider, id).await;
+        }
+    }
 }
 
 /// Phase 5: a bot's account must exist and belong to the bot's own provider.

@@ -7,8 +7,9 @@
 //! so audio queues instead of being lost. The pure lifecycle lives in
 //! `retinue_speech`; this module is the native shell.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
@@ -328,6 +329,52 @@ pub fn speech_cloud_status() -> Result<Value, String> {
     }))
 }
 
+/// Live progress of one speech-model download (29 December 2026): the same
+/// fields the coding-agent install events carry, so a window can tell a working
+/// download from a stalled one without guessing.
+struct SpeechDownloadProgress {
+    started_at: chrono::DateTime<chrono::Utc>,
+    last_activity_at: chrono::DateTime<chrono::Utc>,
+    last_activity: Instant,
+    percent: Option<f64>,
+    rate: VecDeque<(Instant, u64)>,
+    last_emit: Option<Instant>,
+    completed: u64,
+    total: u64,
+    stalled: bool,
+}
+
+impl SpeechDownloadProgress {
+    fn payload(&self, model_id: &str) -> Value {
+        let now = Instant::now();
+        let bytes_per_second = {
+            let mut samples = self.rate.iter().copied().filter(|(at, _)| now.saturating_duration_since(*at) <= Duration::from_secs(5));
+            match samples.next() {
+                Some(first) => {
+                    let last = samples.next_back().unwrap_or(first);
+                    let seconds = last.0.saturating_duration_since(first.0).as_secs_f64();
+                    if seconds >= 0.05 {
+                        Some(((last.1.saturating_sub(first.1) as f64 / seconds) * 100.0).round() / 100.0)
+                    } else if self.completed > 0 { Some(0.0) } else { None }
+                }
+                None => None,
+            }
+        };
+        json!({
+            "modelId": model_id,
+            "completed": self.completed,
+            "total": self.total,
+            "startedAt": self.started_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            "phaseStartedAt": self.started_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            "lastActivityAt": self.last_activity_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            "percent": self.percent,
+            "bytesPerSecond": bytes_per_second,
+            "stalled": self.stalled,
+            "log": Vec::<String>::new(),
+        })
+    }
+}
+
 #[tauri::command]
 pub async fn speech_model_download(app: AppHandle, model_id: String) -> Result<Value, String> {
     let manifest = get_catalog_model(&model_id)
@@ -340,16 +387,75 @@ pub async fn speech_model_download(app: AppHandle, model_id: String) -> Result<V
         .read_timeout(Duration::from_secs(60))
         .build()
         .map_err(|error| error.to_string())?;
+    let now_at = chrono::Utc::now();
+    let progress = Arc::new(Mutex::new(SpeechDownloadProgress {
+        started_at: now_at,
+        last_activity_at: now_at,
+        last_activity: Instant::now(),
+        percent: None,
+        rate: VecDeque::new(),
+        last_emit: None,
+        completed: 0,
+        total: manifest.size_bytes,
+        stalled: false,
+    }));
     let emit_app = app.clone();
     let emit_id = manifest.id.clone();
+    let reader_progress = progress.clone();
+    let done = Arc::new(AtomicBool::new(false));
+    let monitor = {
+        let app = app.clone();
+        let id = manifest.id.clone();
+        let progress = progress.clone();
+        let done = done.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_millis(1000));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                if done.load(Ordering::SeqCst) { break; }
+                let stalled = {
+                    let Ok(mut state) = progress.lock() else { break };
+                    let stalled = state.last_activity.elapsed() >= Duration::from_secs(45);
+                    if stalled && !state.stalled {
+                        state.stalled = true;
+                        Some(state.payload(&id))
+                    } else { None }
+                };
+                if let Some(payload) = stalled {
+                    let _ = app.emit("retinue-speech-download", payload);
+                }
+            }
+        })
+    };
     let directory = model_manager::ensure_model(&client, &root, &manifest, move |completed, total| {
-        let _ = emit_app.emit(
-            "retinue-speech-download",
-            json!({ "modelId": emit_id, "completed": completed, "total": total }),
-        );
+        let payload = {
+            let Ok(mut state) = reader_progress.lock() else { return };
+            let now = Instant::now();
+            if state.rate.is_empty() {
+                let before = state.completed;
+                state.rate.push_back((now, before));
+            }
+            state.completed = completed;
+            state.total = total;
+            state.percent = (total > 0).then(|| ((completed as f64 / total as f64) * 10000.0).round() / 100.0);
+            state.rate.push_back((now, completed));
+            while state.rate.len() > 2 && now.saturating_duration_since(state.rate[1].0) > Duration::from_secs(5) { state.rate.pop_front(); }
+            state.last_activity = now;
+            state.last_activity_at = chrono::Utc::now();
+            state.stalled = false;
+            let due = state.last_emit.is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_millis(250))
+                || completed == 0 || (total > 0 && completed >= total);
+            if !due { return; }
+            state.last_emit = Some(now);
+            state.payload(&emit_id)
+        };
+        let _ = emit_app.emit("retinue-speech-download", payload);
     })
-    .await
-    .map_err(|error| error.to_string())?;
+    .await;
+    done.store(true, Ordering::SeqCst);
+    monitor.abort();
+    let directory = directory.map_err(|error| error.to_string())?;
     Ok(json!({ "modelId": model_id, "directory": directory.to_string_lossy() }))
 }
 

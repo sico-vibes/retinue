@@ -58,7 +58,7 @@ The owner approved generating a PNG from the Nuphos reference family first, then
 
 ## Add a daemon RPC or event
 
-1. Handler: an arm in `crates/retinue-daemon/src/router.rs` `dispatch()` that calls the area module, with tests. Add the method to `apps/desktop/src/remote/tiers.json` too: the parity test reads the arms from `router.rs`.
+1. Handler: an arm in `crates/retinue-daemon/src/router.rs` `dispatch()` that calls the area module, with tests. Add the method to `apps/desktop/src/remote/tiers.json` too: the parity test reads the arms from `router.rs`. A `machine.*` method goes in the router's machine arm and also needs its row in `agent_actions.json` and, when it only reads, in `agent_actions.rs` `READS`.
 2. A row in `apps/desktop/src/remote/tiers.json` (the parity tests `remoteTiers.parity.test.ts` fail without one); decide its tier (`never` for anything that changes settings, agents, files or the gateway).
 3. The UI call in `apps/desktop/src/tauri.ts`, mirrored in `apps/desktop/src/preview/fixtureBridge.ts` (fixture behaviour) and `apps/desktop/src/remote/remoteTauri.ts` (a refusing stub if native-only); the parity tests check all three export the same names.
 4. Document it in `docs/ipc-contract.md`.

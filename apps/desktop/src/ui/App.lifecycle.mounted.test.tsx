@@ -388,7 +388,7 @@ describe('App mounted lifecycle', () => {
     await view.settle()
     await act(async () => { view.host.querySelector<HTMLButtonElement>('button[aria-label="Stop"]')?.click() })
     await view.settle()
-    const error = view.host.querySelector('.inline-error')?.textContent ?? ''
+    const error = view.host.querySelector('.window-problem')?.textContent ?? ''
     expect(error).toContain('Stop failed. The agent did not confirm the stop. The turn may still be running.')
     expect(error.match(/Stop failed\./g)).toHaveLength(1)
   })
@@ -460,7 +460,7 @@ describe('App mounted lifecycle', () => {
     await view.settle()
     expect(h.rpc.mock.calls.filter(([method]) => method === 'permission.reply')).toHaveLength(0)
     expect(h.fetchSnapshot.mock.calls.length).toBeGreaterThan(snapshotCallsBeforeClick)
-    expect(view.host.querySelector('.inline-error')?.textContent).toContain('No reply was sent')
+    expect(view.host.querySelector('.window-problem')?.textContent).toContain('No reply was sent')
   })
 
   it('leaves the keyboard in the composer when an approval appears, and answers it from there only on purpose', async () => {

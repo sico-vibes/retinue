@@ -74,10 +74,11 @@ impl Storage {
                 if role == "user" { sequence - 1 } else { sequence }
             }
         };
-        const COPIED: &str = "session_id=?1 AND sequence<=?2 AND role IN ('user','assistant') AND trim(content)<>''";
-        let files: i64 = tx.query_row(&format!("SELECT COALESCE(SUM(json_array_length(data,'$.attachments')),0) FROM messages WHERE {COPIED}"), params![source, last], |r| r.get(0))?;
+        let full = crate::streaming::CONTENT_BARE;
+        let copied_where = format!("session_id=?1 AND sequence<=?2 AND role IN ('user','assistant') AND trim({full})<>''");
+        let files: i64 = tx.query_row(&format!("SELECT COALESCE(SUM(json_array_length(data,'$.attachments')),0) FROM messages WHERE {copied_where}"), params![source, last], |r| r.get(0))?;
         let copied = tx.execute(
-            &format!("INSERT INTO messages(id,session_id,turn_id,sequence,role,content,created_at,data) SELECT ?3||':'||sequence,?3,NULL,row_number() OVER (ORDER BY sequence),role,content,created_at,'{{}}' FROM messages WHERE {COPIED}"),
+            &format!("INSERT INTO messages(id,session_id,turn_id,sequence,role,content,created_at,data) SELECT ?3||':'||sequence,?3,NULL,row_number() OVER (ORDER BY sequence),role,{full},created_at,'{{}}' FROM messages WHERE {copied_where}"),
             params![source, last, target],
         )?;
         tx.commit()?;
@@ -102,10 +103,16 @@ impl Storage {
             let created = message["createdAt"].as_str().map(str::trim).filter(|created| !created.is_empty()).map(str::to_owned).unwrap_or_else(|| now.clone());
             let here: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM messages WHERE id=?1)", [id], |r| r.get(0))?;
             if here { skipped += 1; continue; }
+            // 29 December 2026 (lane C): a handoff message carries its safe meta
+            // allow-list (kind and who sent it). Older peers send none.
+            let data = match message.get("meta").and_then(Value::as_object) {
+                Some(meta) if !meta.is_empty() => json!({"meta": Value::Object(meta.clone())}).to_string(),
+                _ => "{}".to_owned(),
+            };
             sequence += 1;
             tx.execute(
-                "INSERT INTO messages(id,session_id,turn_id,sequence,role,content,created_at,data) VALUES(?1,?2,NULL,?3,?4,?5,?6,'{}')",
-                params![id, session_id, sequence, role, content, created],
+                "INSERT INTO messages(id,session_id,turn_id,sequence,role,content,created_at,data) VALUES(?1,?2,NULL,?3,?4,?5,?6,?7)",
+                params![id, session_id, sequence, role, content, created, data],
             )?;
             inserted += 1;
         }

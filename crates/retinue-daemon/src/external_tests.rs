@@ -357,7 +357,7 @@ async fn external_send_message_marks_the_origin() {
         assert_eq!(message["meta"]["origin"]["client"], "claude-code");
     }
     // The origin travels in the conversation as the UI reads it, and the MCP shows it as well.
-    let (_, read) = tool(st, "read_conversation", json!({"sessionId": session})).await;
+    let (_, read) = tool(st, "read_conversation", json!({"sessionId": session, "detail": "full"})).await;
     assert!(read["messages"].as_array().unwrap().iter().any(|item| item["role"] == "user" && item["origin"]["kind"] == "mcp"), "{read}");
     // Nothing else can claim the mark: the user path drops it.
     assert!(crate::sanitize_prompt_meta(&json!({"kind": "mcp", "client": "x"}), crate::PromptOrigin::User).is_none());
@@ -481,9 +481,9 @@ async fn failed_turn_shows_its_error_in_wait_for_turn_read_conversation_and_turn
     assert!(waited["error"]["detail"].as_str().is_some_and(|detail| detail.contains("effort")), "the Details line is kept: {waited}");
     let (_, metrics) = tool(st, "turn_metrics", json!({"sessionId": session})).await;
     assert_eq!(metrics[0]["error"], waited["error"], "{metrics}");
-    let (_, conversation) = tool(st, "read_conversation", json!({"sessionId": session})).await;
+    let (_, conversation) = tool(st, "read_conversation", json!({"sessionId": session, "detail": "full"})).await;
     let notice = conversation["messages"].as_array().unwrap().iter().find(|item| item["role"] == "error").unwrap_or_else(|| panic!("an error item in {conversation}"));
-    assert!(notice["text"].as_str().unwrap().contains(waited["error"]["message"].as_str().unwrap()), "{notice}");
+    assert!(notice["text"].as_str().is_some_and(|text| text.contains(waited["error"]["message"].as_str().unwrap())), "{notice} in {conversation}");
     assert_eq!(notice["kind"], "error");
     let _ = std::fs::remove_dir_all(&c.dir);
 }
@@ -504,7 +504,7 @@ async fn read_conversation_returns_a_bounded_page_with_cursors() {
     assert_eq!(ids.len(), 12);
 
     // The newest page, cut to the limit.
-    let (error, newest) = tool(st, "read_conversation", json!({"sessionId": "page-session", "limit": 5})).await;
+    let (error, newest) = tool(st, "read_conversation", json!({"sessionId": "page-session", "detail": "full", "limit": 5})).await;
     assert!(!error, "{newest}");
     assert_eq!(newest["count"], 5, "{newest}");
     assert_eq!(newest["totalCount"], 12);
@@ -517,8 +517,8 @@ async fn read_conversation_returns_a_bounded_page_with_cursors() {
     let mut cursor = newest["firstId"].as_str().unwrap().to_owned();
     let mut pages = 0;
     while read < ids.len() {
-        let (error, older) = tool(st, "read_conversation", json!({"sessionId": "page-session", "limit": 5, "beforeMessageId": cursor})).await;
-        assert!(!error, "{older}");
+        let (error, older) = tool(st, "read_conversation", json!({"sessionId": "page-session", "detail": "full", "limit": 5, "beforeMessageId": cursor})).await;
+        assert!(!error, "cursor {cursor} ids {ids:?} newest {newest} older {older}");
         pages += 1;
         assert!(pages <= 4, "paging back did not end: {older}");
         let count = older["count"].as_u64().unwrap() as usize;
@@ -529,7 +529,7 @@ async fn read_conversation_returns_a_bounded_page_with_cursors() {
     assert_eq!(read, 12, "every message is reachable by paging back");
 
     // Walking forward with lastId is the other direction.
-    let (_, after) = tool(st, "read_conversation", json!({"sessionId": "page-session", "afterMessageId": ids[2], "limit": 3})).await;
+    let (_, after) = tool(st, "read_conversation", json!({"sessionId": "page-session", "detail": "full", "afterMessageId": ids[2], "limit": 3})).await;
     assert_eq!(after["count"], 3, "{after}");
     assert_eq!(after["firstId"], json!(ids[3]));
     assert_eq!(after["truncated"], true);
@@ -538,7 +538,7 @@ async fn read_conversation_returns_a_bounded_page_with_cursors() {
     for _ in 0..6 {
         st.db.append_message("page-session", "page-turn", "user", &"x".repeat(40_000)).unwrap();
     }
-    let (_, big) = tool(st, "read_conversation", json!({"sessionId": "page-session", "limit": 200})).await;
+    let (_, big) = tool(st, "read_conversation", json!({"sessionId": "page-session", "detail": "full", "limit": 200})).await;
     let bytes = big["bytes"].as_u64().unwrap() as usize;
     assert!(bytes <= 128 * 1024, "the page fits the cap: {bytes}");
     assert_eq!(big["truncated"], true, "{big}");
@@ -1427,7 +1427,7 @@ async fn tool_rows_get_a_short_safe_title_from_their_detail() {
     st.db.upsert_tool_in_turn("title-session", Some("title-turn"), "title-command", "commandExecution", "Ran a command", "completed", &json!({"command": "cargo test --package retinue-daemon --quiet"}), None).unwrap();
     st.db.upsert_tool_in_turn("title-session", Some("title-turn"), "title-file", "edit", "Tool", "completed", &json!({"path": "C:\\Users\\me\\secret\\app.rs"}), None).unwrap();
     st.db.upsert_tool_in_turn("title-session", Some("title-turn"), "title-search", "grep", "Activity", "completed", &json!({"pattern": "invoice_filter"}), None).unwrap();
-    let (error, conversation) = tool(st, "read_conversation", json!({"sessionId": "title-session"})).await;
+    let (error, conversation) = tool(st, "read_conversation", json!({"sessionId": "title-session", "detail": "full"})).await;
     assert!(!error, "{conversation}");
     let texts = conversation["messages"].as_array().unwrap().iter().filter_map(|item| item["text"].as_str()).collect::<Vec<_>>().join("\n");
     assert!(texts.contains("cargo test --package retinue-daemon --quiet"), "{texts}");
@@ -1449,7 +1449,7 @@ async fn a_process_failure_carries_its_class_and_sentence_to_the_mcp() {
     assert_eq!(waited["failureClass"], "process_error", "{waited}");
     assert_eq!(waited["error"]["class"], "process_error", "{waited}");
     assert!(waited["error"]["message"].as_str().unwrap().contains("stopped unexpectedly"), "{waited}");
-    let (_, conversation) = tool(st, "read_conversation", json!({"sessionId": session})).await;
+    let (_, conversation) = tool(st, "read_conversation", json!({"sessionId": session, "detail": "full"})).await;
     let row = conversation["messages"].as_array().unwrap().iter().find(|item| item["kind"] == "error").expect("the error row");
     assert!(row["text"].as_str().unwrap().contains("stopped unexpectedly"), "{row}");
     assert_eq!(row["failureClass"], "process_error", "{row}");
@@ -1521,8 +1521,9 @@ async fn a_turn_that_ends_with_running_steps_says_so_and_continue_when_done_wait
     crate::background_work::after_turn(st, "background-session", "background-turn").await;
     let detail = st.db.session_detail("background-session").unwrap();
     let notice = detail["messages"].as_array().unwrap().iter().find(|message| message["meta"]["kind"] == "background_work").expect("the background notice");
-    assert!(notice["content"].as_str().unwrap().contains("npm test"), "{notice}");
-    assert!(!notice["content"].as_str().unwrap().contains("C:\\Users"), "{notice}");
+    assert_eq!(notice["content"], "1 step is still running in the background.", "the notice is a plain sentence: {notice}");
+    assert!(notice["meta"]["steps"][0]["title"].as_str().unwrap().contains("npm test"), "{notice}");
+    assert!(!notice["meta"]["steps"][0]["title"].as_str().unwrap().contains("C:\\Users"), "{notice}");
     // The owner reads it: no tool to call and no name of one (R3-04).
     assert!(!notice["content"].as_str().unwrap().contains('`') && !notice["content"].as_str().unwrap().contains("Call "), "{notice}");
     let (_, waited) = tool(st, "wait_for_turn", json!({"sessionId": "background-session", "timeoutSecs": 5})).await;
@@ -1557,9 +1558,9 @@ async fn a_real_turn_that_settles_with_a_running_step_keeps_the_fact() {
     assert_eq!(waited["backgroundWork"][0]["id"], "bg-step", "{waited}");
     assert_eq!(waited["continueWhenDone"], true, "{waited}");
     // The notice is visible in the conversation and names the command's first words.
-    let (_, conversation) = tool(st, "read_conversation", json!({"sessionId": session})).await;
+    let (_, conversation) = tool(st, "read_conversation", json!({"sessionId": session, "detail": "full"})).await;
     let notice = conversation["messages"].as_array().unwrap().iter().find(|item| item["kind"] == "background_work").expect("the background notice");
-    assert!(notice["text"].as_str().unwrap().contains("npm test"), "{notice}");
+    assert_eq!(notice["text"], "1 step is still running in the background.", "{notice}");
     // The step row itself was closed by the turn's finalisation; the note still
     // says it was running when the provider settled, and continuing now works.
     let (_, continued) = tool(st, "continue_when_done", json!({"sessionId": session, "timeoutSecs": 10, "text": "The suite finished; report the result."})).await;
@@ -3170,6 +3171,7 @@ const PHASE4_DOCUMENTED: &[(&str, &str)] = &[
     ("import.*", "Reads the owner's Claude Code, Codex and OpenCode history on this machine and writes conversations from it; a temp agent home is the double it needs."),
     ("machine.sessions", "Reads another linked machine's conversations; needs a second daemon."),
     ("machine.conversation", "Reads one conversation on another linked machine; needs a second daemon."),
+    ("machine.read", "Reads one conversation's compact view on another linked machine; needs a second daemon."),
     ("machine.permissions", "Reads a linked machine's approval cards; needs a second daemon."),
     ("machine.start", "Starts work on a linked machine; needs a second daemon."),
     ("machine.prompt", "Sends a message to a linked machine; needs a second daemon."),

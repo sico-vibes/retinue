@@ -8,7 +8,8 @@ import { ChevronLeft, CircleAlert, Folder, FolderGit2, FolderOpen, LoaderCircle,
 import { rpc } from '../tauri'
 import { useDialogAccessibility, useDialogEntered } from './dialogFocus'
 import { MachineKindIcon } from './MachineBots'
-import { cloneUrlProblem } from './ProjectSources'
+import { CloneProgress, cloneUrlProblem } from './ProjectSources'
+import type { LiveProgress } from './AgentInstall'
 import { Select } from './Select'
 import { shortTime } from './rosterSelectors'
 import type { Machine, MachineBot, MachineTier } from './machines'
@@ -19,7 +20,7 @@ import { everyWhileVisible } from './visiblePoll'
 
 type BrowseEntry = { name: string; kind: 'folder' | 'file' }
 type Browse = { base: string; path: string; parent: string | null; entries: BrowseEntry[]; truncated: boolean }
-type CloneJob = { id: string; url: string; target: string | null; state: 'running' | 'done' | 'failed' | 'cancelled'; detail: string | null; project: { id: string; name: string } | null }
+type CloneJob = { id: string; url: string; target: string | null; state: 'running' | 'done' | 'failed' | 'cancelled'; detail: string | null; project: { id: string; name: string } | null } & LiveProgress
 type MadeProject = { id: string; name: string }
 
 /** The last part of a path, whichever separator the other machine uses. */
@@ -76,6 +77,8 @@ export function NewProjectOnMachine({ machine, onClose, onStarted, initialMode =
         const next = reply?.job
         if (!next) return
         setJob(next)
+        // One missed answer is not a failed clone: the next answer clears it.
+        setProblem(null)
         if (next.state === 'done' && next.project) setMade(next.project)
       }).catch((reason) => setProblem(reasonText(reason, `${machine.name} stopped answering about the clone.`)))
     }, 2000)
@@ -143,7 +146,7 @@ export function NewProjectOnMachine({ machine, onClose, onStarted, initialMode =
       {mode === 'clone' && <label className="blob-field"><span>Repository address</span><input value={url} placeholder="https://github.com/you/repo.git" disabled={cloning} onChange={(event) => setUrl(event.target.value)} />{urlProblem && <small className="new-project-error">{urlProblem}</small>}</label>}
       <label className="blob-field"><span>Project name <small>optional</small></span><input value={name} maxLength={120} placeholder={mode === 'clone' ? repoNameOf(url) || 'From the repository' : here ? leafOf(here) : ''} disabled={cloning} onChange={(event) => setName(event.target.value)} /></label>
       {mode === 'clone' && <small className="blob-muted">It clones into the folder shown above, with {machine.name}'s own git sign-in.</small>}
-      {job && <p className={`machine-clone ${job.state}`} role="status">{job.state === 'running' ? <><LoaderCircle size={13} className="spin" aria-hidden="true" /> Cloning on {machine.name}…</> : job.state === 'failed' ? `The clone failed: ${job.detail ?? 'no reason given.'}` : job.state === 'cancelled' ? 'The clone was stopped.' : 'Cloned.'}</p>}
+      {job && <p className={`machine-clone ${job.state}`} role={job.state === 'running' ? undefined : 'status'}>{job.state === 'running' ? <><LoaderCircle size={13} className="spin" aria-hidden="true" /> <CloneProgress job={job} where={machine.name} /></> : job.state === 'failed' ? `The clone failed: ${job.detail ?? 'no reason given.'}` : job.state === 'cancelled' ? 'The clone was stopped.' : 'Cloned.'}</p>}
       {problem && <p className="new-project-error" role="alert">{problem}</p>}
       <div className="blob-dialog-actions">
         <button type="button" className="secondary-button" disabled={busy || cloning} onClick={onClose}>Cancel</button>

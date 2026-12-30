@@ -4,6 +4,21 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-30 · CSS · one-line notices were built for a wide chat, and a document beside it leaves about 280px
+
+- **Symptom:** with a document open, the usage-limit line cut off its last button and a failure line gave its reason 54px.
+- **Root cause:** `.problem-line` was a grid with an `auto` button column, and `.composer-limit-end` never shrinks.
+- **Fix:** `.problem-line` is a wrapping flex row (the reason has a 160px basis, so the buttons go under it), and `.composer-limit` is a container that hides the words "Auto-resume" under 380px.
+- **Avoid:** check every line in the conversation or composer with a document open (`openDocument` in the preview), not only at full width.
+
+## 2026-12-29 · UI · One-line errors, the live limit line and the quiet task list
+
+- **What:** the failure card, the grey notice boxes, the pinned plan and designme's Step loader are gone; see the owner's rules in `design-language.md` and the map entry for `ProblemLine.tsx`.
+- **A theme can put a box back.** `themes/haze-zephium.css` painted `.turn-plan` after its own stylesheet stopped doing so. After removing a surface, search every `.css` for the class and look at Haze, Stone and one installed theme.
+- **A button that shares a class with a note loses its reset with it.** Taking the background off `.team-notice` gave "Opened a pull request" the browser's own grey button. Give a button its own `background: none`.
+- **Count the braces after editing CSS by script.** A regular expression that removed a rule also ate the closing brace of a one-line `@media`, which silently disabled everything after it; only `ShellPolish.mounted.test.tsx` noticed.
+- **`node_modules` can be there and be empty.** The main checkout held three leftover folders, so `tsc` was "not recognized" and a filtered log looked clean. Read the exit code, not the filtered lines.
+
 ## 2026-12-25 · UI · Building the research ideas: measurements, busy, lists and photos
 
 - **What the daemon sends as "this one measurement" must be replaced whole.** `session.context.updated` without `contextCategories` clears them: keeping the last list beside a newer total shows parts that do not add up.
@@ -134,7 +149,7 @@ Newest first. One entry per lesson: date, area, symptom, root cause with evidenc
 
 ## 2026-12-14 · UI · The failure card asks before it offers the CEO, and survives an older daemon
 
-- **What:** a failed turn's card (`ui/FailureCard.tsx`) now shows the failure code and step, "What Retinue did" (from the turn's `retryDecision`, `attempt`, `recoveryHandled`, `delivery`), Copy error details (`turn.errorDetails`), "Issue reported" when telemetry sent it, and an Ask the CEO button routed by `troubleshoot.health`: on a healthy agent when the CEO's own is failing, or opening the CEO's conversation with the facts in its message box when none is ready.
+- **What:** a failed turn (then a card, since 29 December 2026 the line in `ui/FailureLine.tsx`) shows the failure code and step, "What Retinue did" (from the turn's `retryDecision`, `attempt`, `recoveryHandled`, `delivery`), Copy error details (`turn.errorDetails`), "Issue reported" when telemetry sent it, and an Ask the CEO button routed by `troubleshoot.health`: on a healthy agent when the CEO's own is failing, or opening the CEO's conversation with the facts in its message box when none is ready.
 - **Rule:** every new daemon answer is checked for shape before use (`answer?.ceo`), and an error or a missing method leaves today's behaviour (plain "Ask the CEO", Copy hidden). The card's effects key on whether the button exists (`!!onTroubleshoot`), never on the callback, because App passes a new function on each render.
 - **Gotcha:** `App.agent.mounted.test.tsx`'s first test runs near its 5 s limit under machine load and then times out, and every test after it fails too. Rerun it alone (it takes about 2–3 s) before blaming the change; a slow run is not a hang.
 - **Reducer:** `types.ts` keeps `step`, `attempt` and `retryDecision` from a live `turn.error`, each only when it has the right type.
@@ -243,7 +258,7 @@ Newest first. One entry per lesson: date, area, symptom, root cause with evidenc
 
 - **Symptom:** the owner saw the question stepper under the Library theme with square corners on the card, the answer field and Continue.
 - **Cause:** designme picks its own style from `data-style` on the page root (`soft`, `studio`, anything else = its square "sharp" style). Retinue's look sets the same attribute (`haze`, `stone`), so designme's rule `:root:not([data-style="soft"],[data-style="studio"]) :where([data-dm] …){border-radius:0}` squared every designme corner. The same rule set steps the spinners and changes colours. The banner had been patched alone with `!important`, which hid the real cause. In the preview, `getComputedStyle` gave 0px on `.dm-dpx` while `--dm-r-card` resolved to 16px. Listing the matching rules from `document.styleSheets` found it.
-- **Fix:** each wrapper (`QuestionStepper`, `TurnPlan`'s stepper, `FlairBanner`) carries `dm-retinue` and `data-style="studio"`, which designme's own rules honour for an element and its subtree. `designmeScope.css` maps designme's radius tokens to `--corner` (cards `--corner × 1.6`, or `--ul-tile` under Library) and sets `corner-shape: round`. No vendored file was changed.
+- **Fix:** each wrapper (`QuestionStepper`, `FlairBanner`) carries `dm-retinue` and `data-style="studio"`, which designme's own rules honour for an element and its subtree. `designmeScope.css` maps designme's radius tokens to `--corner` (cards `--corner × 1.6`, or `--ul-tile` under Library) and sets `corner-shape: round`. No vendored file was changed.
 - **Avoid:** a new designme component goes inside a `dm-retinue` wrapper with `data-style="studio"` and imports `designmeScope.css`. When a vendored kit's tokens resolve but the property doesn't, list the matching rules before patching one element.
 
 ## 2026-12-10 · UI · Settings pages: one inset, units on the label's baseline, a state per demo
@@ -261,7 +276,7 @@ Newest first. One entry per lesson: date, area, symptom, root cause with evidenc
 
 ## 2026-12-10 · UI · A designme component is drawn only where Retinue's data fits it; a body portal can't sit under a sheet
 
-- **What:** designme.dev's Decision prompt (`QuestionStepper.tsx`) and Step loader (`TurnPlan.tsx`) render only while an installed theme is on (`useThemePacks().active`), lazy-loaded, vendored in `ui/kits/designme/` with each copy and change noted in its `LICENSE.md`.
+- **What:** designme.dev's Decision prompt (`QuestionStepper.tsx`) and Step loader (removed 29 December 2026) render only while an installed theme is on (`useThemePacks().active`), lazy-loaded, vendored in `ui/kits/designme/` with each copy and change noted in its `LICENSE.md`.
 - **Rule:** hand a designme component only data it can draw truthfully, behind a pure gate with tests, and keep Retinue's own card for the rest. `stepperCanAsk` (every question single-select) and `planCursor` (a plan done in order, not a stopped turn with steps open) are the examples; the loader would draw a step done out of order as not done.
 - **Retinue's own needs go in the vendored copy or beside it, never invented:** typed answers, option descriptions and a close button were added to `DecisionPrompt.tsx`; styles for them live in `ui/questionStepper.css`, so the vendored CSS stays as it came. Vendored CSS with pixel radii goes into `scripts/corner-baseline.json` (`node scripts/check-corners.mjs --update`, then check the diff is only the new file).
 - **A reply handler that swallows its error must say so:** `answerQuestion` in `App.tsx` returns `false` on failure so the stepper can start again instead of sitting on "Sending".
@@ -701,7 +716,7 @@ Task detail dialogs close on a direct backdrop pointer-down. Only the detail bod
 The owner asked for these, inspired by chatcn.dev; the ideas are drawn in Retinue's own CSS, with no chatcn code.
 - **Step lines:** `stepLine.ts` splits a step title from `activityTitle` into its verb (only from a fixed list) and its target. The target is mono for commands, paths and patterns, but not for phrases like "3 files". `editSize` counts a diff's +/− lines, skipping the `+++`/`---` headers, or reads `additions`/`deletions` when given. `StepTime` shows `completedAt − startedAt` (the daemon already sends both on tool rows) and ticks in whole seconds only while a step runs. A step with no stamps shows no time, never a made-up one.
 - **Thought for N s:** `thoughtsByTurn` returns `texts` and `seconds`: the span from the first thought's `createdAt` to the last one's `updatedAt`, null without stamps. A settled turn's thinking is its own `.activity-thought` disclosure above the summary. The old "thought N times" clause is gone, and the `thinking-line-settled` demo now taps `.activity-thought-toggle`. It is still gated by `chat.showThinking`.
-- **Plan pinned above the composer:** `PinnedPlan` (`TurnPlan.tsx`) shows one cell per step and "Current step · 3 of 5". App shows it inside `.composer-wrap` while `planPinned` holds (a live, non-earlier plan, not a side conversation, the session working, starting or waiting). The thread's `TurnPlan` is hidden meanwhile and comes back when the turn ends. The cells are small rectangles, not a pill.
+- **Plan pinned above the composer (removed 29 December 2026; the plan is a line in the chat):** `PinnedPlan` (`TurnPlan.tsx`) shows one cell per step and "Current step · 3 of 5". App shows it inside `.composer-wrap` while `planPinned` holds (a live, non-earlier plan, not a side conversation, the session working, starting or waiting). The thread's `TurnPlan` is hidden meanwhile and comes back when the turn ends. The cells are small rectangles, not a pill.
 - **Approval in its step:** the daemon sends no tool id on a permission. `approvalStep` in App therefore takes the newest unfinished non-turn tool row of the conversation on screen, and only when Agent activity is on. Otherwise the card stays plain. `ApprovalCard step={…}` adds the step line, the diff with tinted lines, and Always / Deny / Allow ordered by CSS `order`.
 - **Escaping trap:** writing `'\n'` or `/\r?\n/` into TSX through a Python or `node -e` string inside a Bash heredoc turned them into real CR/LF characters and broke the file. Write the fix script to a file with the Write tool, or use Edit.
 - **Preview from a worktree:** a temporary `launch.json` entry can point vite at `C:/<worktree>/apps/desktop` on its own port. The first load of a fresh server can hang a tab for minutes while it optimizes. Open a new tab rather than waiting on the stuck one.

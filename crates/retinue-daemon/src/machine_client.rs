@@ -485,6 +485,20 @@ pub async fn events_socket_direct(trust: &Trust, origin: &str, token: &str, time
     }
 }
 
+/// `GET /api/ping` on a linked machine with no credential: the cheap answer
+/// that says the host is reachable again during a backoff wait (29 December
+/// 2026, T3 PR 64147). A refused sign-in (`401`/`403`) is reported as
+/// [`ClientError::Revoked`] so the caller keeps the full backoff.
+pub async fn ping(st: &AppState, machine_id: &str, timeout: Duration) -> Result<bool, ClientError> {
+    let link = st.db.machine_link_get(machine_id).ok().flatten().ok_or_else(|| ClientError::Invalid("That machine isn't linked.".to_string()))?;
+    let trust = trust_of(&link)?;
+    let reply = send(&trust, Method::GET, link["url"].as_str().unwrap_or(""), "/api/ping", false, None, None, timeout).await?;
+    if matches!(reply.status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) { return Err(ClientError::Revoked); }
+    if !reply.status.is_success() { return Ok(false); }
+    let body = reply.json();
+    Ok(body["ok"] == true && body["app"] == "retinue")
+}
+
 /// This device's own tier on the other machine, from `GET /api/me`. The owner
 /// may change it there at any time.
 pub async fn device_tier(st: &AppState, machine_id: &str, timeout: Duration) -> Result<String, ClientError> {

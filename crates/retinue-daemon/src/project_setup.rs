@@ -147,8 +147,8 @@ async fn finish(st: &AppState, sid: &str, label: &str, status: &'static str, det
         ("done", _) => done_text(&done),
         ("cancelled", _) => format!("{label} was stopped."),
         ("timeout", _) => format!("{label} took too long and was stopped."),
-        (_, Some(detail)) => format!("{label} failed: {detail}"),
-        (_, None) => format!("{label} failed."),
+        // The failure line can hold a path or command; it rides in meta only.
+        (_, _) => format!("{label} failed."),
     };
     team::note(st, sid, &text, json!({"kind": "setup_script", "status": status, "detail": detail, "copied": done.copied, "skipped": done.skipped})).await;
     match status {

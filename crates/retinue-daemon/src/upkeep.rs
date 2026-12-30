@@ -22,11 +22,11 @@
 //!   pages per step here.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
 use chrono::{SecondsFormat, Utc};
-use retinue_storage::maintenance::{EVENT_RETENTION_DAYS, EVENT_TRIM_BATCH, SLIM_BATCH, VACUUM_STEP_PAGES};
+use retinue_storage::maintenance::{EVENT_RETENTION_DAYS, EVENT_TRIM_BATCH, SLIM_BATCH, TOOL_OUTPUT_BATCH, VACUUM_STEP_PAGES};
 use serde_json::{json, Value};
 
 use crate::{derr, AppState, DispatchError};
@@ -44,6 +44,21 @@ const BACKUP_MARGIN_BYTES: u64 = 64 * 1024 * 1024;
 /// The compaction estimate assumes this write speed; the owner's disk measured
 /// slower under load, so it is deliberately conservative.
 const COMPACTION_BYTES_PER_SECOND: u64 = 20 * 1024 * 1024;
+/// The smallest and largest `PRAGMA incremental_vacuum` steps, in 4 KB pages.
+/// A step starts small and doubles while it stays quick, so returning a large
+/// backlog never holds the writer for one long call (T3 Code #66665).
+const VACUUM_STEP_FIRST_PAGES: u32 = 128;
+/// A step taking at least this long halves the next step.
+const VACUUM_SLOW_STEP: Duration = Duration::from_millis(100);
+/// A step finishing within this long doubles the next step.
+const VACUUM_FAST_STEP: Duration = Duration::from_millis(20);
+/// While the WAL is larger than this, a pass stops: a long-held reader cannot
+/// recycle it, and each write makes it longer (T3 Code #64302).
+const WAL_PAUSE_BYTES: u64 = 128 * 1024 * 1024;
+/// At most one verified pre-cleanup copy is written this often; one safety copy
+/// stays in `backups/` and older copies of the cleanup are removed once a newer
+/// verified one exists.
+const BACKUP_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Called once from `run()` after the ready line. It only spawns.
 pub fn start_at_boot(st: &AppState) {
@@ -58,29 +73,181 @@ pub fn start_at_boot(st: &AppState) {
 }
 
 async fn pass(st: &AppState) {
-    slim_old_rows(st, &crate::paths::database()).await;
+    let database = crate::paths::database();
+    let backup_ready = slim_old_rows(st, &database).await;
     trim_old_events(st).await;
     if let Err(error) = st.db.mcp_usage_prune() { tracing::warn!(error = %error, "old MCP usage rows could not be removed"); }
+    let days = tool_output_days(st);
+    if days > 0 {
+        clear_old_tool_output(st, &database, days, backup_ready).await;
+    }
     vacuum_steps(st).await;
+}
+
+/// `storage.toolOutputDays`: 0 keeps old tool output for ever (the default);
+/// 7, 30 or 90 days lets the background pass clear it from conversations idle
+/// that long. An unreadable value means 0, so nothing is deleted by accident.
+fn tool_output_days(st: &AppState) -> i64 {
+    st.db
+        .settings()
+        .ok()
+        .and_then(|settings| settings["storage.toolOutputDays"].as_u64())
+        .filter(|days| [7, 30, 90].contains(days))
+        .map(|days| days as i64)
+        .unwrap_or(0)
+}
+
+/// Whether a turn is live in memory (the storage rows are checked by the batch
+/// itself). A turn that starts stops the cleanup and the vacuum pass; a
+/// conversation waiting for the owner's permission does not (it can wait days),
+/// and that conversation itself stays untouched by the eligibility check.
+async fn has_live_turn(st: &AppState) -> bool {
+    let active: Vec<String> = st.active_turns.lock().await.keys().cloned().collect();
+    active.iter().any(|session_id| {
+        !matches!(st.db.session_state(session_id).ok().flatten().as_deref(), Some("waiting_permission"))
+    })
+}
+
+/// When a verified pre-cleanup copy was made, from its manifest. A copy with no
+/// readable manifest is not a verified copy and is never relied on.
+fn cleanup_backup_made_at(backup: &retinue_storage::maintenance::PreCleanupBackup) -> Option<chrono::DateTime<Utc>> {
+    let manifest: Value = serde_json::from_str(&std::fs::read_to_string(&backup.manifest).ok()?).ok()?;
+    if manifest["integrity"].as_str() != Some("ok") { return None; }
+    chrono::DateTime::parse_from_rfc3339(manifest["timestamp"].as_str()?).ok().map(|at| at.with_timezone(&Utc))
+}
+
+fn parse_pass_start(stamp: &str) -> Option<chrono::DateTime<Utc>> {
+    chrono::DateTime::parse_from_rfc3339(stamp).ok().map(|at| at.with_timezone(&Utc))
+}
+
+/// Whether a verified pre-cleanup copy exists that this pass may rely on: made
+/// within the last day, or made after the pass began (a resumed pass keeps the
+/// copy its own start produced, however long ago). A resumed pass with no copy,
+/// or with only one older than the pass and the day, takes a new copy before
+/// clearing anything.
+fn usable_cleanup_backup(database: &Path, pass_started: Option<chrono::DateTime<Utc>>) -> bool {
+    let now = Utc::now();
+    retinue_storage::maintenance::pre_cleanup_backups(database).into_iter().any(|backup| {
+        let Some(made) = cleanup_backup_made_at(&backup) else { return false };
+        let recent = now.signed_duration_since(made).to_std().is_ok_and(|age| age < BACKUP_EVERY);
+        recent || pass_started.is_some_and(|start| made >= start)
+    })
+}
+
+/// Clear old tool output from conversations idle for at least `days` and with
+/// no running turn: the stored output body is replaced by `outputRemoved: true`
+/// and its size, while title, status, exit code, file names and counts, errors,
+/// messages and approvals stay. Same rules as the slim cleanup: a verified
+/// backup before the first row changes, small batches of one conversation at a
+/// time, a resumable cursor, and it stops when a turn starts.
+pub(crate) async fn clear_old_tool_output(st: &AppState, database: &Path, days: i64, backup_ready: bool) {
+    let estimate = match st.db.tool_output_preview(days) {
+        Ok(estimate) => estimate,
+        Err(error) => {
+            tracing::warn!(error = %error, "the tool-output cleanup could not count its rows");
+            return;
+        }
+    };
+    if estimate.rows == 0 {
+        return;
+    }
+    // A turn already running stops the pass before it takes a backup or touches
+    // anything; the next pass tries again.
+    if has_live_turn(st).await || st.db.turn_running().unwrap_or(false) {
+        return;
+    }
+    let pass_started = match st.db.begin_tool_output_pass() {
+        Ok(stamp) => parse_pass_start(&stamp),
+        Err(error) => {
+            tracing::warn!(error = %error, "the tool-output cleanup could not record its pass start");
+            return;
+        }
+    };
+    if !backup_ready && !usable_cleanup_backup(database, pass_started) {
+        let size = std::fs::metadata(database).map(|entry| entry.len()).unwrap_or(0);
+        if let Some(free) = free_bytes(database) {
+            if free < size + BACKUP_MARGIN_BYTES {
+                tracing::warn!(
+                    free_bytes = free,
+                    database_bytes = size,
+                    rows = estimate.rows,
+                    "tool-output cleanup skipped: not enough free disk space for the verified backup"
+                );
+                return;
+            }
+        }
+        match st.db.pre_cleanup_backup(database) {
+            Ok(backup) => {
+                tracing::info!(bytes = backup["bytes"].as_u64().unwrap_or(0), "tool-output cleanup: verified backup written");
+            }
+            Err(error) => {
+                tracing::warn!(error = %error, rows = estimate.rows, "tool-output cleanup skipped: the verified backup could not be written");
+                return;
+            }
+        }
+    }
+    loop {
+        if has_live_turn(st).await || st.db.turn_running().unwrap_or(false) {
+            break;
+        }
+        match st.db.tool_output_clear_batch(TOOL_OUTPUT_BATCH, days) {
+            Ok(step) if step.stopped => break,
+            Ok(step) if step.done => {
+                if step.rows > 0 {
+                    tracing::info!(
+                        rows = step.rows,
+                        bytes = step.bytes,
+                        conversations = step.conversations,
+                        "tool-output cleanup finished"
+                    );
+                }
+                break;
+            }
+            Ok(_) => tokio::time::sleep(BETWEEN_BATCHES).await,
+            Err(error) => {
+                tracing::warn!(error = %error, "tool-output cleanup stopped; it resumes after the next start");
+                break;
+            }
+        }
+    }
 }
 
 /// Strip the provider payload from rows written before 20 November 2026, one
 /// batch at a time. The verified backup is taken once, before the first row
 /// changes, and a disk that cannot hold it skips the work with one log line.
-pub(crate) async fn slim_old_rows(st: &AppState, database: &Path) {
+/// Answers whether a verified pre-cleanup backup is in place for this pass (so
+/// the tool-output cleanup that follows can share it instead of copying again).
+pub(crate) async fn slim_old_rows(st: &AppState, database: &Path) -> bool {
     let remaining = match st.db.slim_candidates() {
         Ok(count) => count,
         Err(error) => {
             tracing::warn!(error = %error, "the tool-call cleanup could not count its rows");
-            return;
+            return false;
         }
     };
     if remaining == 0 {
-        return;
+        return false;
     }
-    // `rows` is only non-zero once a row has changed, so this is the first pass.
-    let started = st.db.slim_progress().ok().and_then(|progress| progress["rows"].as_u64()).unwrap_or(0);
-    if started == 0 {
+    // This cleanup is one-time. A finished pass stays finished even when a row
+    // still counts as a candidate (a write can end a few bytes over the cap):
+    // it records no start, checks no copy, copies nothing and answers false so
+    // the old-output cleanup checks for its own copy.
+    match st.db.slim_pass_finished() {
+        Ok(true) => return false,
+        Ok(false) => {}
+        Err(error) => {
+            tracing::warn!(error = %error, "the tool-call cleanup could not read its progress");
+            return false;
+        }
+    }
+    let pass_started = match st.db.begin_slim_pass() {
+        Ok(stamp) => parse_pass_start(&stamp),
+        Err(error) => {
+            tracing::warn!(error = %error, "the tool-call cleanup could not record its pass start");
+            return false;
+        }
+    };
+    if !usable_cleanup_backup(database, pass_started) {
         let size = std::fs::metadata(database).map(|entry| entry.len()).unwrap_or(0);
         if let Some(free) = free_bytes(database) {
             if free < size + BACKUP_MARGIN_BYTES {
@@ -90,7 +257,7 @@ pub(crate) async fn slim_old_rows(st: &AppState, database: &Path) {
                     rows = remaining,
                     "tool-call cleanup skipped: not enough free disk space for the verified backup"
                 );
-                return;
+                return false;
             }
         }
         match st.db.pre_cleanup_backup(database) {
@@ -101,10 +268,11 @@ pub(crate) async fn slim_old_rows(st: &AppState, database: &Path) {
                 // The backup is the line that must not be crossed: without it,
                 // nothing is rewritten.
                 tracing::warn!(error = %error, rows = remaining, "tool-call cleanup skipped: the verified backup could not be written");
-                return;
+                return false;
             }
         }
     }
+    let backup_ready = true;
     loop {
         match st.db.slim_storage_batch(SLIM_BATCH) {
             Ok(step) if step.done => {
@@ -123,6 +291,7 @@ pub(crate) async fn slim_old_rows(st: &AppState, database: &Path) {
             }
         }
     }
+    backup_ready
 }
 
 /// Drop events the window no longer replays. `turn.error` and both context
@@ -157,19 +326,35 @@ async fn trim_old_events(st: &AppState) {
 }
 
 /// Once the file is in incremental auto-vacuum mode, hand pages back a step at
-/// a time. The cap (200 steps, about 1.6 GB) keeps a pass finite; another pass
-/// continues after it.
-async fn vacuum_steps(st: &AppState) {
+/// a time, gently (T3 Code #64302, #66665, #68395). A step starts at 128 pages
+/// and doubles while it stays quick, halving again when a step holds the writer
+/// for 100 ms or more; after each step the loop rests at least three times as
+/// long as the step held the database connection, so a writer waiting behind it
+/// runs between steps. A running turn stops the pass, and so does a WAL past
+/// 128 MiB (a held reader cannot recycle it). The cap (200 steps) keeps a pass
+/// finite; another pass continues after it.
+pub(crate) async fn vacuum_steps(st: &AppState) {
     let Ok(shape) = st.db.database_shape() else { return };
     if shape["autoVacuum"].as_u64() != Some(2) || shape["freelistPages"].as_u64().unwrap_or(0) == 0 {
         return;
     }
+    let mut batch = VACUUM_STEP_FIRST_PAGES.clamp(1, VACUUM_STEP_PAGES);
     for _ in 0..200 {
-        match st.db.incremental_vacuum(VACUUM_STEP_PAGES) {
+        if has_live_turn(st).await || st.db.turn_running().unwrap_or(false) {
+            break;
+        }
+        if wal_bytes().is_some_and(|bytes| bytes > WAL_PAUSE_BYTES) {
+            break;
+        }
+        let started = Instant::now();
+        match st.db.incremental_vacuum(batch) {
             Ok(0) => break,
             Ok(pages) => {
+                let held = started.elapsed();
                 tracing::debug!(pages, "incremental vacuum returned pages to the disk");
-                tokio::time::sleep(BETWEEN_BATCHES).await;
+                batch = next_vacuum_batch(batch, held);
+                // Rest at least three times as long as the step held the writer.
+                tokio::time::sleep(vacuum_rest(held)).await;
             }
             Err(error) => {
                 tracing::warn!(error = %error, "incremental vacuum failed");
@@ -177,6 +362,32 @@ async fn vacuum_steps(st: &AppState) {
             }
         }
     }
+}
+
+/// The next step's page count: double a quick step (up to the cap), halve a
+/// slow one (down to the floor), leave an in-between one alone.
+pub(crate) fn next_vacuum_batch(current: u32, held: Duration) -> u32 {
+    let smallest = VACUUM_STEP_FIRST_PAGES.clamp(1, VACUUM_STEP_PAGES);
+    if held <= VACUUM_FAST_STEP {
+        current.saturating_mul(2).clamp(smallest, VACUUM_STEP_PAGES)
+    } else if held >= VACUUM_SLOW_STEP {
+        (current / 2).max(smallest)
+    } else {
+        current.max(smallest)
+    }
+}
+
+/// How long the vacuum loop rests after a step: at least three times how long
+/// the step held the writer, and never less than the usual pause.
+pub(crate) fn vacuum_rest(held: Duration) -> Duration {
+    held.saturating_mul(3).max(BETWEEN_BATCHES)
+}
+
+/// The size of the database's write-ahead log now, when it can be read.
+fn wal_bytes() -> Option<u64> {
+    let mut path = crate::paths::database().into_os_string();
+    path.push("-wal");
+    std::fs::metadata(Path::new(&path)).ok().map(|entry| entry.len())
 }
 
 /// A rough time for the one compaction: the file has to be read and written once.
@@ -233,6 +444,31 @@ pub async fn rpc(st: &AppState, method: &str, p: &Value) -> Result<Value, Dispat
                 "sessions": {"bytes": stats.session_bytes},
             });
             Ok(summary)
+        }
+        // 29 December 2026: what clearing old tool output would touch, without
+        // changing anything. `days` defaults to `storage.toolOutputDays`; 7, 30
+        // and 90 are accepted (0 means nothing to clear).
+        "storage.toolOutput.preview" => {
+            let days = match p.get("days") {
+                None | Some(Value::Null) => tool_output_days(st),
+                Some(value) => value.as_i64().filter(|days| matches!(days, 0 | 7 | 30 | 90)).ok_or_else(|| {
+                    derr("invalid_argument", "days must be 0 (none), 7, 30 or 90", StatusCode::BAD_REQUEST)
+                })?,
+            };
+            let backup_bytes = st
+                .db
+                .database_path()
+                .and_then(|database| retinue_storage::maintenance::pre_cleanup_backups(database).into_iter().next())
+                .map(|backup| backup.bytes)
+                .unwrap_or(0);
+            if days == 0 {
+                return Ok(json!({"conversations": 0, "rows": 0, "bytes": 0, "backupBytes": backup_bytes}));
+            }
+            let estimate = st
+                .db
+                .tool_output_preview(days)
+                .map_err(|error| derr("internal", &error.to_string(), StatusCode::INTERNAL_SERVER_ERROR))?;
+            Ok(json!({"conversations": estimate.conversations, "rows": estimate.rows, "bytes": estimate.bytes, "backupBytes": backup_bytes}))
         }
         "storage.vacuum" => {
             if p["confirm"] != true {

@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "b02bfcb7",
-  "documentCount": 589,
+  "revision": "2ba23f87",
+  "documentCount": 590,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -4580,16 +4580,11 @@
       "title": "Changelog",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "82e00590aa7d618b3d59486d527e62593a4162b59aa1ddf35648aa589327d77f",
+      "sha256": "a0cb9b52c2889b51cb0554913eac5aafd2ffbfc21673a47dba97448789930bde",
       "headings": [
         {
           "id": "unreleased",
           "text": "Unreleased",
-          "level": 2
-        },
-        {
-          "id": "040---2026-12-27",
-          "text": "0.4.0 - 2026-12-27",
           "level": 2
         },
         {
@@ -4599,6 +4594,21 @@
         },
         {
           "id": "changed",
+          "text": "Changed",
+          "level": 3
+        },
+        {
+          "id": "040---2026-12-27",
+          "text": "0.4.0 - 2026-12-27",
+          "level": 2
+        },
+        {
+          "id": "added-1",
+          "text": "Added",
+          "level": 3
+        },
+        {
+          "id": "changed-1",
           "text": "Changed",
           "level": 3
         },
@@ -5354,7 +5364,7 @@
       "title": "designme.dev components",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "0e02d3e64965ed20a273247fe8e1ada87fc5743b59c38e5d0b3f902f58113fa2",
+      "sha256": "49ba4095d1f7874dd3351cb05f8f88a9948d738b67e34ee9a21018245c9d1c46",
       "headings": []
     },
     {
@@ -7583,7 +7593,7 @@
       "title": "Invariants",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "85f6106cbbb9bfa257fccadc3f22afcd51544ac34743a326d0f2f644b2f1ce24",
+      "sha256": "dc38d4a26e73c2d525e7b2ccc7d97bf7415f918ea7c90a98bb00e8e2998cde08",
       "headings": [
         {
           "id": "safety-and-privacy",
@@ -10730,6 +10740,51 @@
       ]
     },
     {
+      "id": "repository/README",
+      "source": "README.md",
+      "title": "README",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "03023145833812305944b6d1c95faad2bf8ce78edbfd2a424b57e222bfcdb18f",
+      "headings": [
+        {
+          "id": "what-you-can-do",
+          "text": "What you can do",
+          "level": 2
+        },
+        {
+          "id": "install",
+          "text": "Install",
+          "level": 2
+        },
+        {
+          "id": "documentation",
+          "text": "Documentation",
+          "level": 2
+        },
+        {
+          "id": "local-development",
+          "text": "Local development",
+          "level": 2
+        },
+        {
+          "id": "code-signing-policy",
+          "text": "Code signing policy",
+          "level": 2
+        },
+        {
+          "id": "privacy",
+          "text": "Privacy",
+          "level": 2
+        },
+        {
+          "id": "license",
+          "text": "License",
+          "level": 2
+        }
+      ]
+    },
+    {
       "id": "project/research/prior-art/remote-mobile",
       "source": "docs/research/prior-art/remote-mobile.md",
       "title": "Remote and mobile",
@@ -10880,56 +10935,6 @@
       ]
     },
     {
-      "id": "repository/README",
-      "source": "README.md",
-      "title": "Retinue",
-      "section": "Project documentation",
-      "status": "Project reference",
-      "sha256": "c9ee1783aadf3646d0859f9cb26d3d386b69f9904ba585ab6d89982fad3bf853",
-      "headings": [
-        {
-          "id": "documentation",
-          "text": "Documentation",
-          "level": 2
-        },
-        {
-          "id": "project-files",
-          "text": "Project files",
-          "level": 2
-        },
-        {
-          "id": "local-development",
-          "text": "Local development",
-          "level": 2
-        },
-        {
-          "id": "source-map",
-          "text": "Source map",
-          "level": 2
-        },
-        {
-          "id": "license",
-          "text": "License",
-          "level": 2
-        },
-        {
-          "id": "code-signing-policy",
-          "text": "Code signing policy",
-          "level": 2
-        },
-        {
-          "id": "privacy",
-          "text": "Privacy",
-          "level": 2
-        },
-        {
-          "id": "references",
-          "text": "References",
-          "level": 2
-        }
-      ]
-    },
-    {
       "id": "repository/evals/README",
       "source": "evals/README.md",
       "title": "Retinue behavioural evals",
@@ -10974,7 +10979,7 @@
       "title": "Retinue daemon IPC contract (v1)",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "8bb7d76f4b5adef86963b33521d850aa5833729feb75c55074861fc1bec8bc44",
+      "sha256": "b045aba7e166e5c766036e09ed513c2e4fe5a19e72d55659da3fc5e7555584a0",
       "headings": [
         {
           "id": "update-commands",
@@ -11304,7 +11309,7 @@
       "title": "Retinue documentation",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "0cd429b443f30060254384b4e100309d409113f5c28673f1cb2168f18f309410",
+      "sha256": "287dca2118feb85afb0a0bd20ff36beff59f72bb45f1c41eb0aad08e1b710f6a",
       "headings": [
         {
           "id": "start-here",
@@ -12169,7 +12174,7 @@
       "title": "Retinue, from the inside",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "bf60d072ae504f86d0a41aca7869b59843c92874423c9da52c5535217ef8e260",
+      "sha256": "8186a43f990151a6a84165c4958e67af20128767cc35a7213dbe88f2d007d957",
       "headings": [
         {
           "id": "name-retinue-description-how-retinue-works-from-the-inside-the-words-employees-projects-conversations-the-ceo-which-tool-does-what-and-who-may-call-it-how-conversation-ids-work-and-the-rules-every-bot-follows-read-it-before-you-delegate-hire-schedule-or-open-work-in-another-project",
@@ -12939,6 +12944,76 @@
         {
           "id": "sources-with-the-dates-i-used-them",
           "text": "Sources, with the dates I used them",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/reference/system-prompts",
+      "source": "docs/reference/system-prompts.md",
+      "title": "System prompts",
+      "section": "Project documentation",
+      "status": "Project reference",
+      "sha256": "49f865741f24fbc447ebc05f056f360b8607058a4e50270bb9b16a8fde7e7e14",
+      "headings": [
+        {
+          "id": "how-a-prompt-reaches-the-model",
+          "text": "How a prompt reaches the model",
+          "level": 2
+        },
+        {
+          "id": "static-instructions-every-text",
+          "text": "Static instructions: every text",
+          "level": 2
+        },
+        {
+          "id": "per-turn-blocks-sessionpromptimpl-promptingrs843",
+          "text": "Per-turn blocks (session_prompt_impl, prompting.rs:843)",
+          "level": 2
+        },
+        {
+          "id": "messages-retinue-composes-into-a-turn-user-role-queued-or-tool-result-text",
+          "text": "Messages Retinue composes into a turn (user-role, queued or tool-result text)",
+          "level": 2
+        },
+        {
+          "id": "one-shot-calls-guides-and-skills",
+          "text": "One-shot calls, guides and skills",
+          "level": 2
+        },
+        {
+          "id": "the-order-of-assembly",
+          "text": "The order of assembly",
+          "level": 2
+        },
+        {
+          "id": "static-instructions-inside",
+          "text": "Static instructions, inside <retinue_team>",
+          "level": 3
+        },
+        {
+          "id": "per-turn-prompt-text",
+          "text": "Per-turn prompt text",
+          "level": 3
+        },
+        {
+          "id": "total-size-for-four-real-cases",
+          "text": "Total size for four real cases",
+          "level": 2
+        },
+        {
+          "id": "judgment-of-each-text",
+          "text": "Judgment of each text",
+          "level": 2
+        },
+        {
+          "id": "rules-moved-or-split-none-dropped",
+          "text": "Rules moved or split, none dropped",
+          "level": 2
+        },
+        {
+          "id": "tests-that-pin-this-page",
+          "text": "Tests that pin this page",
           "level": 2
         }
       ]
@@ -13799,7 +13874,7 @@
       "title": "The prompt layers",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "f116c05b8aedbfd3c8af78c85d52f383e1049668eac0445129622bca412e4c06",
+      "sha256": "4cd4fd52fe64b74e876cfc3a0fbdc80d00dace9bc15facd58804f5bfff4f9958",
       "headings": [
         {
           "id": "the-layers",
@@ -14024,11 +14099,16 @@
       "title": "Tools, by who may call them",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "308e91b54e22bd8d3ca3d9f27aced2b046ce3a5e3a25006e956ff89331823926",
+      "sha256": "e0b1d9ff0baea3e2a80ef67e05d5578265c64a364951748ce9e11019b7c6b866",
       "headings": [
         {
           "id": "every-bot",
           "text": "Every bot",
+          "level": 2
+        },
+        {
+          "id": "vault-where-someone-can-answer",
+          "text": "Vault, where someone can answer",
           "level": 2
         },
         {
@@ -14044,6 +14124,16 @@
         {
           "id": "the-cloud-computer-while-it-is-linked-and-switched-on",
           "text": "The cloud computer, while it is linked and switched on",
+          "level": 2
+        },
+        {
+          "id": "the-browser-on-the-cloud-computer-while-it-is-linked-and-switched-on",
+          "text": "The browser on the cloud computer, while it is linked and switched on",
+          "level": 2
+        },
+        {
+          "id": "the-owners-computer-while-its-switch-is-on",
+          "text": "The owner's computer, while its switch is on",
           "level": 2
         },
         {
@@ -16136,7 +16226,7 @@
       "title": "Retinue session handoff",
       "section": "Operations",
       "status": "Operations",
-      "sha256": "f144329ca3aa03c6593014554e2d4513de44501910be316f4f9f236efc49a3ae",
+      "sha256": "9b79b82a41078af8a913c2a05a55f90e3d7816a5ff91729522996f82a9ee470d",
       "headings": [
         {
           "id": "22-october-2026-phase-1-on-main-after-the-owners-resume",
@@ -16361,6 +16451,11 @@
         {
           "id": "known-gaps",
           "text": "Known gaps",
+          "level": 2
+        },
+        {
+          "id": "performance-probes-30-december-2026",
+          "text": "Performance probes (30 December 2026)",
           "level": 2
         }
       ]
@@ -33302,7 +33397,7 @@
       "title": "Remote mode: threat model",
       "section": "Remote specifications",
       "status": "Remote specification",
-      "sha256": "4f2b72d22cf5b11bff68ce87392707840223df636baa260d2f5ffdf276e268bb",
+      "sha256": "ba8e284102f8a48d6cf5a352f757f35031a78d81c8f66adf76fcc0dc50276a6a",
       "headings": [
         {
           "id": "1-the-core-fact",
@@ -33507,6 +33602,11 @@
         {
           "id": "35-auto-approve-runs-all-but-a-short-list-26-december-2026",
           "text": "35. Auto-approve runs all but a short list (26 December 2026)",
+          "level": 2
+        },
+        {
+          "id": "36-the-compact-conversation-reader-employees-aware-of-other-sessions-and-faster-link-healing-30-december-2026",
+          "text": "36. The compact conversation reader, employees aware of other sessions, and faster link healing (30 December 2026)",
           "level": 2
         }
       ]

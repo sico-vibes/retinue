@@ -1,9 +1,0 @@
-.failed-notice { margin: var(--s-2) 0; color: var(--text-1); font-size: var(--fs-sm); line-height: 1.5; }
-.failed-notice p { margin: 0; display: flex; align-items: flex-start; gap: var(--s-3); }
-.failed-notice p > svg { flex: none; margin-top: 3px; color: var(--status-danger-text); }
-.failed-notice p > span { min-width: 0; overflow-wrap: anywhere; }
-.failed-notice-link { position: relative; flex: none; padding: 0; color: var(--text-2); border: 0; background: none; font: inherit; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); cursor: pointer; }
-.failed-notice-link::after { content: ''; position: absolute; inset: -4px -6px; }
-.failed-notice-link:hover { color: var(--text-1); }
-.failed-notice-link:focus-visible { outline: none; border-radius: var(--r-1); box-shadow: var(--focus-ring); }
-.failed-notice pre { max-height: 220px; margin: var(--s-3) 0 0 22px; padding: var(--s-3) var(--s-4); overflow: auto; color: var(--text-2); border-radius: var(--r-2); background: var(--surface-subtle); font: var(--fs-xs)/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -59,6 +59,7 @@ import { ProfileSettings } from './ProfileSettings'
 import { hasSettingsHero, SettingsPageBanner } from './pageBanners'
 import { useThemePacks } from './themePacks'
 import { scrollMotion } from './reducedMotion'
+import { STEP_OUTPUT_SETTING, StepOutputSetting, stepOutputDays } from './StepOutputSetting'
 
 /** The two largest settings screens load when their tab opens; their group keeps its height while it does. */
 const VaultPage = lazy(() => import('./VaultPage').then((module) => ({ default: module.VaultPage })))
@@ -204,6 +205,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   const [staleHours, setStaleHours] = useState(24)
   const [autoDelete, setAutoDelete] = useState(false)
   const [autoDeleteHours, setAutoDeleteHours] = useState(168)
+  const [stepOutput, setStepOutput] = useState(0)
   // Starts true: the sheet unmounts when it closes, so every open fetched
   // everything again. Starting false painted the real page with default values
   // for a frame, then the skeleton, then the real values — a content, skeleton,
@@ -289,6 +291,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
       setStaleDiscard(settings[STALE_DISCARD_SETTING] !== false)
       setStaleHours(hoursSetting(settings[STALE_HOURS_SETTING], 24, 720))
       setAutoDelete(settings[AUTO_DELETE_SETTING] === true)
+      setStepOutput(stepOutputDays(settings[STEP_OUTPUT_SETTING]))
       setAutoDeleteHours(hoursSetting(settings[AUTO_DELETE_HOURS_SETTING], 168, 8760))
       setSendShortcut(normalizeSendShortcut(settings['composer.sendShortcut']))
       setBindings(normalizeBindings(settings['shortcuts.bindings']))
@@ -654,7 +657,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
   return <div className="sheet-backdrop settings-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
     <section ref={dialogRef} className={`settings-sheet${!loading && hasSettingsHero(page, !!activeThemePackId) ? ' has-hero' : ''}`} role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1}>
       <IconRegion value="nav"><header className="settings-page-head">
-        <h2 id="settings-title">{tab.label}{tab.experimental && <ExperimentalTag />}</h2>
+        <h2 id="settings-title"><tab.icon size={20} className="settings-title-icon" aria-hidden="true" />{tab.label}{tab.experimental && <ExperimentalTag />}</h2>
         <button type="button" className="icon-button" data-dialog-initial-focus aria-label="Close settings" onClick={close}><X size={17} aria-hidden="true" /></button>
       </header>
       <nav className="settings-nav" aria-label="Settings pages">
@@ -672,7 +675,7 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
       </nav></IconRegion>
         <div ref={content} className="settings-content" data-settings-page={page} role="region" aria-labelledby="settings-title" tabIndex={-1} onScroll={(event) => event.currentTarget.closest('.settings-sheet')?.toggleAttribute('data-scrolled', event.currentTarget.scrollTop > 2)}>
           {loading && <SettingsSkeleton />}
-          {!loading && <SettingsPageBanner page={page} icon={tab.icon} themeActive={!!activeThemePackId} />}
+          {!loading && <SettingsPageBanner page={page} themeActive={!!activeThemePackId} />}
 
           {!loading && unread && <LoadError title="Your settings did not load" detail="Nothing has changed. Retinue could not read them just now." onRetry={() => void load()} />}
 
@@ -734,7 +737,11 @@ export function SettingsSheet({ snapshot, scanStatus = EMPTY_DISCOVERY_STATUS, i
               <SettingsRow settingKey={AUTO_DELETE_SETTING} hint="Deletes a chat for good once it has been settled this long. Its messages, its notes and its place in the list go. Working chats, chats waiting for you and your chat apps' conversation are never deleted. Off by default."><RowSwitch checked={autoDelete} onSave={(next) => put(AUTO_DELETE_SETTING, next, setAutoDelete)} /></SettingsRow>
               {autoDelete && <SettingsRow settingKey={AUTO_DELETE_HOURS_SETTING}><RowSelect ariaLabel="Delete settled chats after" value={String(autoDeleteHours)} onSave={(value) => put(AUTO_DELETE_HOURS_SETTING, Number(value), setAutoDeleteHours)} options={durationOptions(AUTO_DELETE_CHOICES, autoDeleteHours)} /></SettingsRow>}
             </SettingsGroup>
+            <SettingsGroup title="Storage">
+              <StepOutputSetting days={stepOutput} onSave={(days) => put(STEP_OUTPUT_SETTING, days, setStepOutput)} />
+            </SettingsGroup>
             <SettingsGroup title={`What an ${noun} reads first`}>
+              {featureRow('sessionAwareness')}
               <SettingsRow settingKey="prompts.contextFirst" hint={`Puts the conversation's context and the ${noun}'s notes before your message, so your words come last. Off uses the order Retinue has always used. It's off by default for one release while the two orders are compared.`}><RowSwitch checked={contextFirst} onSave={(next) => put('prompts.contextFirst', next, setContextFirst)} /></SettingsRow>
             </SettingsGroup>
           </>}

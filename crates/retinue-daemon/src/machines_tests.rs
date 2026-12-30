@@ -26,9 +26,13 @@ const PASSWORD: &str = "correct horse battery";
 
 fn fast() -> Timing {
     Timing {
-        interval: Duration::from_millis(150),
+        // The gateway's buckets are 20 RPCs/s per device and 3/s (burst 60) on
+        // unauthenticated routes like /api/pair. The loop's three reads every
+        // 300 ms stay at 10/s, and a 400 ms pairing poll stays at 2.5/s; at the
+        // old 150 ms/40 ms a slow full run drained the burst and got 429s.
+        interval: Duration::from_millis(300),
         call_timeout: Duration::from_millis(8_000),
-        poll_every: Duration::from_millis(40),
+        poll_every: Duration::from_millis(400),
         pair_window: Duration::from_secs(20),
     }
 }
@@ -1727,6 +1731,33 @@ async fn the_far_sides_own_refusal_reaches_the_caller_as_a_plain_message() {
 }
 
 #[tokio::test]
+async fn an_older_far_retinue_says_plainly_it_needs_an_update_for_the_compact_read() {
+    let server = raw_server(far_gateway(|method, _| match method {
+        // An older far machine does not know session.read yet.
+        "session.read" => json!({"ok": false, "id": "reply", "error": {"code": "not_found", "message": "unknown method"}}).to_string(),
+        _ => ok_body(json!({"ok": true})),
+    }))
+    .await;
+    let (me, dir) = local("older-far-me");
+    linked_to(&me, &server, "operator").await;
+    let refused = dispatch(&me, "machine.read", json!({"machineId": FAR_ID, "sessionId": "s"})).await.unwrap_err();
+    assert_eq!(refused.1.code, "provider_unavailable");
+    assert_eq!(refused.1.message, "Far needs a Retinue update before its conversations can be read this way.");
+    // A real missing conversation is still the far side's own not_found.
+    let server2 = raw_server(far_gateway(|method, _| match method {
+        "session.read" => json!({"ok": false, "id": "reply", "error": {"code": "not_found", "message": "That conversation was not found."}}).to_string(),
+        _ => ok_body(json!({"ok": true})),
+    }))
+    .await;
+    let (me2, dir2) = local("older-far-me2");
+    linked_to(&me2, &server2, "operator").await;
+    let missing = dispatch(&me2, "machine.read", json!({"machineId": FAR_ID, "sessionId": "nope"})).await.unwrap_err();
+    assert_eq!(missing.1.code, "not_found");
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_dir_all(dir2);
+}
+
+#[tokio::test]
 async fn starting_on_the_other_machine_names_it_and_the_next_read_shows_it() {
     let other = host("start-host").await;
     let runtime = json!({"id": "rt-test", "provider": "codex", "status": "online", "executablePath": "unused-test-runtime", "launchArgs": []});
@@ -1764,6 +1795,8 @@ fn stream_timing() -> crate::machine_stream::Timing {
         healthy_after: Duration::from_millis(100),
         backoff_base: Duration::from_millis(50),
         backoff_cap: Duration::from_millis(400),
+        early_probe: Duration::from_millis(20),
+        early_probe_for: Duration::from_secs(60),
         sweep_every: Duration::from_millis(50),
     }
 }
@@ -1828,6 +1861,29 @@ async fn a_live_socket_reports_a_change_on_the_other_machine_as_ids_only() {
     // The event is for this window only: a device never receives it.
     let envelope = json!({"v": 1, "eventId": "e", "sequence": 5, "timestamp": "2026-11-17T00:00:00.000Z", "type": "machine.session.changed", "payload": payload});
     assert!(crate::remote::policy::redact_event(&envelope, &crate::remote::policy::RedactOptions::default()).is_none(), "`drop` in tiers.json: no device sees it");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_returning_machine_is_found_by_the_early_probe_before_the_backoff_ends() {
+    let (other, _bot, me, dir) = live_link("early-probe", "viewer").await;
+    let other_id = host_id(&other);
+    // A long backoff: only the early `/api/ping` probe can bring the socket back soon.
+    me.machines.streams.set_timing(crate::machine_stream::Timing {
+        backoff_base: Duration::from_secs(30),
+        backoff_cap: Duration::from_secs(30),
+        early_probe: Duration::from_millis(60),
+        probe_wait: Duration::from_millis(800),
+        ..stream_timing()
+    });
+    crate::remote::disable(&other.st).await.unwrap();
+    wait_until("the socket to drop", || !crate::machine_stream::live(&me, &other_id)).await;
+    other.st.db.set_setting("remote.native.port", &json!(other.port)).unwrap();
+    crate::remote::enable(&other.st).await.unwrap();
+    // No `wake` here: the once-a-second probe finds the host on its own.
+    let started = Instant::now();
+    wait_until("the early probe to reconnect", || crate::machine_stream::live(&me, &other_id)).await;
+    assert!(started.elapsed() < Duration::from_secs(8), "reconnected by the early probe, not the 30 s backoff: {:?}", started.elapsed());
     let _ = std::fs::remove_dir_all(dir);
 }
 

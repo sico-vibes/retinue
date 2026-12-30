@@ -1,16 +1,27 @@
 /* A bot's task list (owner, 14 November 2026). */
-.turn-plan { margin: 8px 0 12px; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--r-3); background: var(--surface-raised); max-width: min(var(--col-text, 680px), 100%); }
-/* Under an installed theme a live plan in order is designme's Step loader: its own row and track, left-aligned in the chat. */
-.turn-plan.turn-plan-stepper { padding: 8px 10px; }
-.turn-plan-stepper .dm-stl { align-items: stretch !important; }
-.turn-plan-stepper :is(.dm-stl-track, .dm-stl-fold) { width: auto; }
-.turn-plan ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
-.turn-plan li { display: flex; align-items: flex-start; gap: 8px; color: var(--text-1); font-size: var(--fs-sm); line-height: 1.45; }
-.turn-plan li[data-status="pending"] { color: var(--text-2); }
-.turn-plan li[data-status="completed"] { color: var(--text-3); }
+/* One quiet line in the conversation that opens to the list (owner, 29 December 2026): the shape of .activity-summary. */
+.turn-plan { max-width: min(var(--col-text, 680px), 100%); margin: 2px 0 6px; }
+.turn-plan-toggle { max-width: 100%; min-width: 0; height: 28px; padding: 0 8px; display: inline-flex; align-items: center; gap: 8px; color: var(--text-3); border: 0; border-radius: var(--r-2); background: transparent; font-size: var(--fs-xs); cursor: pointer; transition: color var(--t-fast) var(--ease-out); }
+.turn-plan-toggle:hover, .turn-plan.open .turn-plan-toggle { color: var(--text-1); }
+.turn-plan-toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.turn-plan-toggle .plan-mark { width: 14px; height: 14px; margin: 0; color: inherit; }
+.turn-plan-toggle .plan-mark[data-status="completed"] .plan-mark-ring { fill: none; }
+.turn-plan-count { flex: none; font-variant-numeric: tabular-nums; }
+.turn-plan-now { min-width: 0; overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
+.turn-plan-chevron { flex: none; transition: transform var(--t-fast) var(--ease-out); }
+.turn-plan.open .turn-plan-chevron { transform: rotate(90deg); }
+.plan-steps { margin: 2px 0 8px; padding: 0 8px; list-style: none; display: grid; gap: 6px; }
+.plan-steps li { display: flex; align-items: flex-start; gap: 8px; color: var(--text-1); font-size: var(--fs-sm); line-height: 1.45; }
+.plan-steps li[data-status="pending"] { color: var(--text-2); }
+.plan-steps li[data-status="completed"] { color: var(--text-3); }
 .turn-plan-text { position: relative; min-width: 0; }
-.turn-plan li[data-status="completed"] .turn-plan-text { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--text-3) 70%, transparent); }
-.turn-plan li[data-status="in_progress"] .turn-plan-text { font-weight: 500; }
+.plan-steps li[data-status="completed"] .turn-plan-text { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--text-3) 70%, transparent); }
+.plan-steps li[data-status="in_progress"] .turn-plan-text { font-weight: 500; }
+/* The working line's mark is the one thing that moves (owner, 29 December 2026): the arc says "this one" standing still. */
+:is(.turn-plan-toggle, .plan-steps) .plan-mark[data-status="in_progress"] .plan-mark-ring { animation: none; }
+/* Under the working line, the list lines up with the steps below it. */
+.activity-summary > .plan-steps { margin: 6px 0 10px; }
+.plan-steps-from { margin: 6px 8px 0; color: var(--text-3); font-size: var(--fs-xs); }
 
 .plan-mark { flex: 0 0 auto; margin-top: 2px; overflow: visible; color: var(--text-3); }
 .plan-mark-ring { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; transform-origin: 12px 12px; transition: stroke-dasharray var(--t-page) cubic-bezier(.77, 0, .175, 1), fill var(--t-base) var(--ease-out); }
@@ -25,21 +36,5 @@
 @keyframes plan-mark-spin { to { transform: rotate(360deg); } }
 @keyframes plan-mark-draw { to { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: reduce) { .plan-mark-ring, .plan-mark-glyph { animation: none; transition: none; } .plan-mark-glyph { stroke-dashoffset: 0; } }
-/* A plan the conversation kept from an earlier turn (wave 2). */
-.turn-plan.earlier { border-style: dashed; }
-.turn-plan-earlier { margin: 0 0 6px; color: var(--text-3); font-size: var(--fs-xs); }
-
-/* The running turn's plan, pinned above the composer (owner, 13 December 2026, after chatcn). Cells, not a pill. */
-.pinned-plan { margin: 0 0 6px; border: 1px solid var(--line); border-radius: var(--r-3); background: var(--surface-raised); }
-.pinned-plan-head { width: 100%; min-height: 34px; padding: 6px 10px; display: flex; align-items: center; gap: 10px; color: var(--text-2); text-align: left; border: 0; border-radius: var(--r-2); background: transparent; font-size: var(--fs-xs); cursor: pointer; }
-.pinned-plan-head:hover { color: var(--text-1); }
-.pinned-plan-cells { flex: none; display: inline-flex; gap: 2px; }
-.pinned-plan-cell { width: 10px; height: 6px; background: color-mix(in srgb, var(--text-3) 28%, transparent); }
-.pinned-plan-cell[data-status="completed"] { background: var(--text-2); }
-.pinned-plan-cell[data-status="in_progress"] { background: var(--text-1); }
-.pinned-plan-copy { min-width: 0; flex: 1; display: flex; align-items: baseline; overflow: hidden; white-space: nowrap; }
-.pinned-plan-label { color: var(--text-1); font-weight: 600; }
-.pinned-plan-count { white-space: pre; color: var(--text-3); font-variant-numeric: tabular-nums; }
-.pinned-plan-step { min-width: 0; margin-left: 10px; overflow: hidden; color: var(--text-2); text-overflow: ellipsis; }
-.pinned-plan-list { max-height: 40vh; overflow: auto; padding: 0 4px 4px; }
-.pinned-plan-list .turn-plan { margin: 0; max-width: none; border: 0; background: transparent; padding: 4px 8px 6px; }
+.turn-plan-earlier { flex: none; }
+@media (prefers-reduced-motion: reduce) { .turn-plan-chevron { transition: none; } }

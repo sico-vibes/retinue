@@ -1,20 +1,17 @@
-// The card on a failed turn (owner, 14 December 2026; design in docs/research/self-healing-2026-12-14.md §3.5).
-// It says what happened, what Retinue already did about it, and offers the ways out: try again, copy the facts for a
-// bug report or another agent, and ask the CEO, on a different, healthy coding agent when the CEO's own is the one
-// failing. Everything it shows comes from the daemon: the error details block is built there (`turn.errorDetails`),
-// and so is the choice of troubleshooter (`troubleshoot.health`). An older daemon without those methods still gets
-// the card, with today's single "Ask the CEO" button and no copy.
+// The line for a failed turn. Owner, 29 December 2026: one line with an icon, at most two lines of text, and icon buttons
+// at the end to act or dismiss, in place of the card of 14 December 2026 (docs/research/self-healing-2026-12-14.md §3.5).
+// What Retinue already did, the code and the copy for a bug report are in the menu. Everything it shows comes from the
+// daemon: `turn.problem` (one plain sentence and the next steps), `turn.errorDetails` and `troubleshoot.health`. An older
+// daemon without `problem` gets the window's own wording (errorCopy.ts).
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, Copy, Ellipsis, KeyRound, Radio } from 'lucide-react'
+import { ArrowRightLeft, Check, Copy, Download, Ellipsis, FileText, KeyRound, LifeBuoy, LogIn, MessageSquarePlus, Radio, RefreshCw, RotateCw, Settings, type LucideIcon } from 'lucide-react'
 import { rpc } from '../tauri'
 import { SignInHelp } from './SignInHelp'
-import { TONE_ICON } from './ToneNote'
 import { providerBrand } from './providerBrand'
 import { CardMenu } from './CardMenu'
-import { Button } from './parts'
+import { ProblemLine, type LineAction } from './ProblemLine'
 import type { FriendlyErrorAction, FriendlyErrorActionKind } from './errorCopy'
 import type { Runtime } from '../types'
-import './failureCard.css'
 
 const DiagnosticsDialog = lazy(() => import('./DiagnosticsDialog').then((module) => ({ default: module.DiagnosticsDialog })))
 const AgentInstallDialog = lazy(() => import('./AgentInstall').then((module) => ({ default: module.AgentInstallDialog })))
@@ -103,7 +100,49 @@ export function failureTitle(title: string, provider: string | null | undefined)
   return named.replace(/^([^.]*)\.$/, '$1')
 }
 
-export function FailureCard({ id, activity, friendly, time, runtime, sessionId, turnId, onSignedIn, onRetry, onTroubleshoot, providerLabel, ceoConversation, ways = {} }: {
+/** The daemon's own account of a failed turn: one sentence, and what can be done, the best first. */
+export type TurnProblem = { code: string; line: string; actions: FriendlyErrorActionKind[]; healing: { state: string; what: string } | null }
+
+/** Reads `turn.problem`; null when the daemon is older than it, or sent something else. */
+export function problemOf(activity: JsonRecord): TurnProblem | null {
+  const raw = activity.problem as JsonRecord | null | undefined
+  if (!raw || typeof raw !== 'object' || typeof raw.line !== 'string' || !raw.line.trim()) return null
+  const healing = raw.healing as JsonRecord | null | undefined
+  return {
+    code: typeof raw.code === 'string' ? raw.code : 'unknown',
+    line: raw.line.trim(),
+    actions: Array.isArray(raw.actions) ? raw.actions.map((name) => String(name).replaceAll('_', '-')).filter((name): name is FriendlyErrorActionKind => name in WAY) : [],
+    healing: healing && typeof healing.state === 'string' && typeof healing.what === 'string' ? { state: healing.state, what: healing.what } : null,
+  }
+}
+
+const WAY: Record<FriendlyErrorActionKind, { label: string; icon: LucideIcon }> = {
+  retry: { label: 'Try again', icon: RotateCw },
+  'sign-in': { label: 'Sign in', icon: LogIn },
+  rescan: { label: 'Scan again', icon: RefreshCw },
+  'open-logs': { label: 'Open logs', icon: FileText },
+  'update-agent': { label: 'Update agent', icon: Download },
+  'open-settings': { label: 'Open settings', icon: Settings },
+  'new-conversation': { label: 'Continue in a new conversation', icon: MessageSquarePlus },
+  'hand-over': { label: 'Hand over', icon: ArrowRightLeft },
+}
+
+/** Turns dismissed in this window, so the line goes at once and stays gone while an older daemon cannot store it. */
+const dismissedHere = new Set<string>()
+
+/** What the line says: the daemon's sentence, or the title and the reason on one line. */
+export function failureText(activity: JsonRecord, friendly: Friendly, provider: string | null | undefined): string {
+  const problem = problemOf(activity)
+  const title = failureTitle(friendly.title, provider)
+  // Our own copy ends in "Try again.": the button says that, and only when it can be done.
+  const reason = friendly.reason === friendly.title ? '' : friendly.reason === friendly.detail ? friendly.reason.replace(/(?<=\S) Try again\.$/, '') : friendly.reason
+  const said = problem?.line ?? (reason && !/[{}]/.test(reason) ? `${title}. ${reason}` : title)
+  const whole = /[.!?]$/.test(said) ? said : `${said}.`
+  // A message that may have arrived is never offered again as if it had not.
+  return activity.delivery === 'unknown' && problem?.code !== 'delivery_unknown' ? `${whole} It may have your message, so check before sending again.` : whole
+}
+
+export function FailureLine({ id, activity, friendly, time, runtime, sessionId, turnId, onSignedIn, onRetry, onTroubleshoot, providerLabel, ceoConversation, ways = {} }: {
   id: string
   activity: JsonRecord
   friendly: Friendly
@@ -120,19 +159,21 @@ export function FailureCard({ id, activity, friendly, time, runtime, sessionId, 
   ceoConversation?: boolean
   ways?: FailureWays
 }) {
+  const problem = problemOf(activity)
   const tone = friendly.tone === 'failure' ? 'danger' : friendly.tone === 'info' ? 'info' : 'warning'
-  const Icon = friendly.action?.kind === 'sign-in' ? KeyRound : TONE_ICON[tone]
+  const dismissKey = `${sessionId ?? ''}\u0000${turnId ?? id}`
+  const [gone, setGone] = useState(() => dismissedHere.has(dismissKey))
   const [health, setHealth] = useState<CeoHealth | null>(null)
   const [reported, setReported] = useState(false)
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
   const [canCopy, setCanCopy] = useState(true)
   const [dialog, setDialog] = useState<'logs' | 'update' | null>(null)
   const [scan, setScan] = useState<'idle' | 'busy' | 'failed'>('idle')
+  const [signIn, setSignIn] = useState(false)
   const copyTimer = useRef(0)
   useEffect(() => () => window.clearTimeout(copyTimer.current), [])
-  const did = whatRetinueDid(activity)
   const step = typeof activity.step === 'string' && /^[A-Za-z0-9/_-]{1,64}$/.test(activity.step) ? activity.step : null
-  const code = typeof activity.failureClass === 'string' ? activity.failureClass : null
+  const code = problem?.code ?? (typeof activity.failureClass === 'string' ? activity.failureClass : null)
 
   useEffect(() => {
     setReported(false)
@@ -173,7 +214,7 @@ export function FailureCard({ id, activity, friendly, time, runtime, sessionId, 
   // In the CEO's own conversation, the button appears only once the daemon names a different agent to ask.
   const offerCeo = !!onTroubleshoot && (!ceoConversation || (!!health && !health.ceo.healthy && !choice.fallback))
 
-  const title = failureTitle(friendly.title, runtime?.provider)
+  const text = failureText(activity, friendly, runtime?.provider)
   const rescan = async () => {
     setScan('busy')
     try { await rpc('runtime.refresh'); setScan('idle'); onSignedIn?.() } catch { setScan('failed') }
@@ -181,7 +222,7 @@ export function FailureCard({ id, activity, friendly, time, runtime, sessionId, 
   // Every kind of way out has its handler here, so a new kind cannot ship without one. A way that cannot be taken now has no button.
   const handlers: Record<FriendlyErrorActionKind, (() => void) | undefined> = {
     retry: onRetry,
-    'sign-in': undefined, // SignInHelp, above the buttons, is the way in.
+    'sign-in': runtime ? () => setSignIn((open) => !open) : undefined,
     rescan: () => void rescan(),
     'open-logs': () => setDialog('logs'),
     'update-agent': runtime ? () => setDialog('update') : undefined,
@@ -189,49 +230,38 @@ export function FailureCard({ id, activity, friendly, time, runtime, sessionId, 
     'new-conversation': ways['new-conversation'],
     'hand-over': ways['hand-over'],
   }
-  const offered = [friendly.action, friendly.also].filter((way): way is FriendlyErrorAction => !!way && !!handlers[way.kind])
-  const [first, ...rest] = offered
-  const wayButton = (way: FriendlyErrorAction, primary: boolean) => <Button key={way.kind} size="l" tone={primary ? 'primary' : 'quiet'} busy={way.kind === 'rescan' && scan === 'busy'} onClick={handlers[way.kind]}>{way.label}</Button>
-  const next = offered.some((way) => way.kind === 'retry') ? 'Your message is kept. Try again sends it once more.' : friendly.detail && friendly.detail !== friendly.reason ? friendly.detail : null
-  // Our own copy ends in "Try again.": the button and the line above it say that, and only when it can be done.
-  const plain = (text: string) => text === friendly.detail ? text.replace(/(?<=\S) Try again\.$/, '') : text
+  const wanted = problem ? problem.actions : [friendly.action?.kind, friendly.also?.kind]
+  const kinds = wanted.filter((kind, index): kind is FriendlyErrorActionKind => !!kind && !!handlers[kind] && wanted.indexOf(kind) === index).slice(0, 2)
+  const actions: LineAction[] = kinds.map((kind) => ({ key: kind, ...WAY[kind], onClick: handlers[kind]!, busy: kind === 'rescan' && scan === 'busy', ...(kind === 'sign-in' ? { expanded: signIn } : {}) }))
+  if (offerCeo) actions.push({ key: 'ask-ceo', label: choice.label, icon: LifeBuoy, title: choice.hint ? `${choice.label}. ${choice.hint}` : choice.label, onClick: () => onTroubleshoot?.({ fallback: choice.fallback }) })
+
   const canCopyNow = canCopy && !!sessionId && !!turnId
   const codeLine = [code, step].filter(Boolean).join(' · ')
+  const clock = time && !Number.isNaN(time.valueOf()) ? time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null
+  const facts = [clock ? `Stopped at ${clock}.` : null, problem?.healing?.what ?? null, ...whatRetinueDid(activity)].filter((line): line is string => !!line)
   let dialogNode: ReactNode = null
   if (dialog === 'logs') dialogNode = <DiagnosticsDialog onClose={() => setDialog(null)} />
   if (dialog === 'update' && runtime) dialogNode = <AgentInstallDialog provider={runtime.provider} found={!/not_?installed|missing/i.test(String(runtime.status ?? ''))} onClose={() => setDialog(null)} onChanged={() => onSignedIn?.()} />
 
-  return <article id={`conversation-message-${encodeURIComponent(id)}`} tabIndex={-1} className="turn-error-card" data-tone={tone} role="group" aria-label={title}>
-    <span className="tone-icon" aria-hidden="true"><Icon size={16} /></span>
-    <div className="turn-error-main">
-      <div className="turn-error-head">
-        <strong>{title}</strong>
-        <span className="turn-error-meta">
-          {reported && <span className="turn-error-reported" title="Telemetry is on: Retinue sent this error's code, with no text, to help fix it."><Radio size={11} aria-hidden="true" />Issue reported</span>}
-          <b>{tone === 'danger' ? 'Failed' : tone === 'info' ? 'Note' : 'Needs you'}</b>
-          {time && !Number.isNaN(time.valueOf()) && <time>{time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>}
-        </span>
-        {(codeLine || canCopyNow) && <CardMenu label="More about this failure" title="More" className="icon-button turn-error-more" icon={<Ellipsis size={16} aria-hidden="true" />}>{() => <>
-          {canCopyNow && <button type="button" role="menuitem" className="menu-item copy-details" onClick={() => void copyDetails()}>{copy === 'copied' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}<span aria-live="polite">{copy === 'copied' ? 'Copied' : copy === 'failed' ? "Couldn't copy" : 'Copy error details'}</span></button>}
-          {codeLine && <p className="card-menu-note mono turn-error-code">{codeLine}</p>}
-        </>}</CardMenu>}
-      </div>
-      {friendly.reason !== friendly.title && <p>{plain(friendly.reason)}</p>}
-      {activity.delivery !== 'unknown' && next && <p className="turn-error-next">{plain(next)}</p>}
-      {friendly.action?.kind === 'sign-in' && runtime && <SignInHelp provider={runtime.provider} runtimeId={runtime.id} onChecked={onSignedIn} />}
-      {activity.delivery === 'unknown' && <p className="activity-delivery-note">Retinue could not confirm the employee received this message, so it may have reached it. It will not be sent again on its own; check the conversation before sending it again.</p>}
-      {scan === 'failed' && <p className="turn-error-hint" role="alert">The scan did not finish. Try it again.</p>}
-      {did.length > 0 && <details className="turn-error-did">
-        <summary>What Retinue did</summary>
-        <ul>{did.map((line) => <li key={line}>{line}</li>)}</ul>
-      </details>}
-      {offerCeo && choice.hint && <p className="turn-error-hint">{choice.hint}</p>}
-      {(offerCeo || first) && <div className="turn-error-actions">
-        {offerCeo && <Button size="l" tone="quiet" title={choice.hint} onClick={() => onTroubleshoot?.({ fallback: choice.fallback })}>{choice.label}</Button>}
-        {rest.map((way) => wayButton(way, false))}
-        {first && wayButton(first, true)}
-      </div>}
-    </div>
+  const dismiss = () => {
+    dismissedHere.add(dismissKey)
+    setGone(true)
+    // An older daemon has no such method: the line is gone from this window all the same.
+    if (sessionId && turnId) void rpc('turn.dismiss', { sessionId, turnId, dismissed: true }).catch(() => undefined)
+  }
+  if (gone || (typeof activity.dismissedAt === 'string' && activity.dismissedAt)) return null
+
+  return <>
+    <ProblemLine id={`conversation-message-${encodeURIComponent(id)}`} className="failure-line" tone={tone} icon={kinds[0] === 'sign-in' ? KeyRound : undefined} label={failureTitle(friendly.title, runtime?.provider)}
+      text={scan === 'failed' ? 'The scan did not finish. Try it again.' : text} actions={actions} onDismiss={dismiss} dismissLabel="Dismiss this error"
+      menu={(codeLine || canCopyNow || facts.length > 0) && <CardMenu label="More about this failure" title="More" className="problem-line-button failure-line-more" icon={<Ellipsis size={16} aria-hidden="true" />}>{() => <>
+        {canCopyNow && <button type="button" role="menuitem" className="menu-item copy-details" onClick={() => void copyDetails()}>{copy === 'copied' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}<span aria-live="polite">{copy === 'copied' ? 'Copied' : copy === 'failed' ? "Couldn't copy" : 'Copy error details'}</span></button>}
+        {facts.map((line) => <p key={line} className="card-menu-note failure-fact">{line}</p>)}
+        {reported && <p className="card-menu-note failure-reported" title="Telemetry is on: Retinue sent this error's code, with no text, to help fix it."><Radio size={11} aria-hidden="true" /> Issue reported</p>}
+        {codeLine && <p className="card-menu-note mono failure-code">{codeLine}</p>}
+      </>}</CardMenu>}>
+      {signIn && runtime && <SignInHelp provider={runtime.provider} runtimeId={runtime.id} onChecked={onSignedIn} />}
+    </ProblemLine>
     {dialogNode && <Suspense fallback={null}>{dialogNode}</Suspense>}
-  </article>
+  </>
 }

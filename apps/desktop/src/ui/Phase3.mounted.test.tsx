@@ -382,7 +382,7 @@ describe('adding projects', () => {
     await act(async () => { button('Clone').click() })
     await flush()
     expect(called('project.clone')[0]).toEqual({ url: 'https://github.com/o/repo.git', parent: 'C:\\work', name: null, confirm: true })
-    expect(host.textContent).toContain('Cloning.')
+    expect(host.querySelector('.clone-running')?.textContent).toContain('Cloning…')
     state = 'done'
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1100)) })
     expect(host.textContent).toContain('Cloned and added as a project')

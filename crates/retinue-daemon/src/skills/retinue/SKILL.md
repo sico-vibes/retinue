@@ -12,7 +12,7 @@ This file is the map. `tools.md` lists every tool, what it does and who may call
 ## The words
 
 - **Owner**: the person using Retinue. Consequential things wait for them.
-- **Employee (bot)**: a named teammate with a role, a one-line description, tags, art and a coding agent (Claude Code, Codex or OpenCode). Each conversation runs on that bot's model and effort.
+- **Employee (bot)**: a named teammate with a role, a one-line description, tags, art and a coding agent (Claude Code, Codex, OpenCode, Antigravity or Grok Build). Each conversation runs on that bot's model and effort.
 - **CEO**: the employee with the manager role. It plans, routes work and is the only one allowed to propose projects, employees, hires, tasks and permission changes. Every other bot says it cannot and tags the CEO.
 - **Project**: a name, a one-sentence description, tags (usable as `#tag` in a message) and one folder on the owner's computer. A conversation belongs to one project, or to a casual bot's own scratch folder.
 - **Conversation**: one chat with one bot. It has an id, a title and a state (`idle`, `working`, `waiting_permission`); each provider thread belongs to one conversation.
@@ -24,8 +24,9 @@ This file is the map. `tools.md` lists every tool, what it does and who may call
 
 ## Conversations and ids
 
-- A conversation's id is what you pass as `conversation` to `message_blob` to continue a side conversation you started, and what the CEO passes to `read_conversation` and `open_conversation`.
-- `list_conversations` shows your side conversations (id, topic, peer, latest reply). The CEO's version lists every conversation, filtered by bot or project.
+- A conversation's id is what you pass as `conversation` to `message_blob` to continue a side conversation you started, and what you pass to `read_conversation` (and the CEO to `open_conversation`).
+- `list_conversations` shows small rows for the conversations you may read: your own, side conversations you are part of, and your projects' conversations. The CEO sees every conversation. `list_computers` shows the other linked computers, and `list_conversations`/`read_conversation` take `computer` for one of them (others only for a project that is the same repository).
+- To read a conversation without filling your context: start with `read_conversation` view `outline` (one line a turn), then `view: "turn"` with its `turnId` for the one turn you need (its text and step titles), or `find` to search. `answers` is the default (owner messages and final answers, steps as one count line). Never read `full` first. Every reply says `approxTokens`, `truncated` and `nextCursor`; pass `nextCursor` back as `cursor` for older turns.
 - Messaging is not consequential: `message_blob` is delivered at once, with no approval card. It starts a turn unless the peer is mid-turn or every slot is busy; then it queues and starts when it can.
 - A reply arrives later in this conversation as a message starting with `[Reply from <name>]`. After sending, say who you asked and end your turn. Never wait, sleep or poll.
 - A `#Name` in the owner's message is a project, matched by its name or by a tag only one project carries. Pass `project` on `message_blob` when you know it; without it the work opens in the project of this conversation.
@@ -33,11 +34,12 @@ This file is the map. `tools.md` lists every tool, what it does and who may call
 
 ## Who may do what
 
-- **Every bot**: `list_blobs`, `list_conversations`, `message_blob`, `schedule_task`, `list_my_schedules`, `ui_guide`, `list_skills`, `load_skill`, `read_skill_file`, plus `ask_user` and `request_secret` where someone can answer. A bot that is not a sub-bot also has `list_models` and `spawn_subbots`. Inside a task run, `check_back` plans one later check of that task.
-- **The CEO** adds the read tools (`list_projects`, `read_blob`, `read_project`, `read_conversation`, `get_conversation_permission`, `project_status`, `list_presets`), the proposal tools (`propose_project`, `propose_bot`, `propose_hires`, `update_blob`, `update_project`, `assign_task`, `create_task`, `start_conversation`, `open_conversation`, `set_conversation_permission`), its notes (`remember_about_user`, `forget_about_user`, `recall_about_user`, `update_playbook`) and `open_issue`.
-- **A scheduled run** has only memory and skill tools. It cannot message, delegate or schedule, and it cannot change automations.
+- **Every bot**: `list_blobs`, `list_conversations`, `read_conversation`, `list_computers`, `message_blob`, `schedule_task`, `list_my_schedules`, `ui_guide`, `list_skills`, `load_skill`, `read_skill_file`, `save_skill`, `patch_skill`, the group tools (`list_groups`, `read_group`, `read_group_messages`, `send_to_group`), plus `ask_user`, `request_secret`, `vault_list` and `vault_fill` where someone can answer. A bot that is not a sub-bot also has `list_models` and `spawn_subbots`. Inside a task run, `check_back` plans one later check of that task.
+- **The CEO** adds the read tools (`list_projects`, `read_blob`, `read_project`, `get_conversation_permission`, `project_status`, `list_presets`), the proposal tools (`propose_project`, `propose_bot`, `propose_hires`, `update_blob`, `update_project`, `assign_task`, `create_task`, `start_conversation`, `open_conversation`, `set_conversation_permission`), its notes (`remember_about_user`, `forget_about_user`, `recall_about_user`, `update_playbook`), the group management tools (`create_group`, `add_group_member`, `remove_group_member`, `set_group_lead`, `rename_group`, `archive_group`) and `open_issue`.
+- **A scheduled run** has only memory, skill, docs, connector and to-do tools. It cannot message, delegate or schedule, and it cannot change automations.
 - **A sub-bot** cannot start sub-bots and works with no more access than the conversation that started it.
-- **The cloud computer** adds a second server, `vps-computer`, only while the owner has one linked and switched on. Its skill is `cloud-computer`.
+- **The cloud computer** adds `vps-computer` only while the owner has one linked and switched on, and `vps-browser` adds the browser tools on that computer. Its skill is `cloud-computer`.
+- **The owner's computer** adds `owner-computer` (Windows only) while the `experimental.ownerComputer` switch is on; each use still needs the owner's approval card in an attended conversation.
 
 ## Rules
 

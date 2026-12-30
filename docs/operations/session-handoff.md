@@ -579,3 +579,8 @@ Releases: [docs/operations/release-checklist.md](release-checklist.md). The upda
 - The daemon does not emit a `context` failure class; session turn JSON omits `failureClass`.
 - WSL.
 - Tracked `apps/desktop/tsconfig.tsbuildinfo` is rewritten by `tsc -b`; restore it before committing if it changes.
+
+## Performance probes (30 December 2026)
+
+- `npm run perf` (`scripts/perf-gate.mjs`): cold start, `app.snapshot` bytes and `session.get` bytes/time on the seeded database.
+- `node scripts/perf-idle.mjs`: idle CPU over a quiet window with nothing running (`--idle-seconds`, `--settle-seconds`, `--json`), on the same seeded database and ready line as the gate; needs the debug `retinued` and `perf-seed` binaries (`CARGO_TARGET_DIR` is honoured).

@@ -1425,6 +1425,52 @@ pub struct BackgroundTask {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackgroundTaskKind { Command, Agent, Workflow, Other }
 
+/// What a provider notice is about. A `Config` notice is the agent's own
+/// configuration (a deprecated feature, an ignored setting, under-development
+/// features): it is kept on the runtime row and never written into a chat. A
+/// `Conversation` notice is about this thread, including every safety warning,
+/// and stays visible. When unsure, it is a conversation notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeKind { Config, Conversation }
+impl NoticeKind {
+    pub fn as_str(self) -> &'static str {
+        match self { Self::Config => "config", Self::Conversation => "conversation" }
+    }
+}
+
+/// The same classifier for a new provider notice and for a notice row already
+/// stored in a transcript. Only clear configuration wording becomes `Config`;
+/// anything else, and anything unclear, stays `Conversation`.
+pub fn notice_kind(text: &str) -> NoticeKind {
+    let lower = text.to_ascii_lowercase();
+    const CONFIG_EVIDENCE: [&str; 18] = [
+        "deprecated", "deprecation", "unrecognised", "unrecognized", "ignored setting",
+        "unknown setting", "unsupported setting", "is ignored", "are ignored", "config.toml",
+        "config file", "configuration warning", "configuration setting", "under-development",
+        "under development", "multi_agent", "rmcp_client", "feature flag",
+    ];
+    if CONFIG_EVIDENCE.iter().any(|evidence| lower.contains(evidence)) {
+        NoticeKind::Config
+    } else {
+        NoticeKind::Conversation
+    }
+}
+
+/// A stable code for a configuration notice kept on the runtime row.
+pub fn notice_code(text: &str) -> &'static str {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("under-development") || lower.contains("under development") {
+        "under_development_features"
+    } else if lower.contains("deprecated") || lower.contains("deprecation") {
+        "deprecated_feature"
+    } else if lower.contains("ignored") || lower.contains("unrecognised") || lower.contains("unrecognized") || lower.contains("unknown setting") || lower.contains("unsupported setting") {
+        "ignored_setting"
+    } else {
+        "config_warning"
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type", content = "payload")]
 pub enum AgentEvent {
@@ -1549,7 +1595,10 @@ pub enum AgentEvent {
     /// daemon asks `background_tasks`, so there is one answer. Internal to the daemon.
     BackgroundTasksChanged,
     /// Something the provider wants the owner to know that ends no turn.
-    Notice { text: String },
+    /// `kind` separates the agent's own configuration warnings from messages
+    /// about this conversation: a configuration warning belongs on the runtime
+    /// row, while a conversation notice stays in the transcript.
+    Notice { text: String, kind: NoticeKind },
     /// Positive provider evidence that the provider took the prompt for the
     /// active turn. Emitted at most once per prompt; internal to the daemon.
     PromptAccepted,

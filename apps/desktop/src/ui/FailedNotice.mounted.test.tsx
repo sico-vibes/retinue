@@ -15,7 +15,7 @@ describe('failed notice', () => {
     show(<FailedNotice {...parts} />)
     expect(host.querySelector('pre')).toBeNull()
     const link = host.querySelector('button')!
-    expect(link.textContent).toBe('Show output')
+    expect(link.getAttribute('aria-label')).toBe('Show output')
     act(() => link.click())
     expect(host.querySelector('pre')?.textContent).toBe('npm ci exited with code 1.')
     expect(link.getAttribute('aria-expanded')).toBe('true')

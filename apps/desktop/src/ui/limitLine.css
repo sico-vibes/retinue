@@ -1,0 +1,13 @@
+/* The usage limit, one line above the message box (owner, 29 December 2026): amber icon, when it ends, a live countdown,
+   and this conversation's own switch for resuming on its own. */
+.composer-limit { container: composer-limit / inline-size; min-height: 28px; display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: var(--fs-xs); }
+.composer-limit > svg { flex: none; color: var(--warning); }
+.composer-limit-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-limit-clock { flex: none; color: var(--text-1); font-variant-numeric: tabular-nums; }
+.composer-limit-end { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; }
+.composer-limit-resume { display: inline-flex; align-items: center; gap: 8px; color: var(--text-3); }
+.composer-limit-end .problem-line-button { width: 28px; height: 28px; padding: 0; display: inline-grid; place-items: center; color: var(--text-3); border: 0; border-radius: var(--r-2); background: transparent; cursor: pointer; }
+.composer-limit-end .problem-line-button:hover { color: var(--text-1); background: var(--surface-hover); }
+.composer-limit-end .problem-line-button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+/* A narrow message box keeps the countdown and the buttons; the switch still says what it is in its title and its name. */
+@container composer-limit (max-width: 380px) { .composer-limit-resume > span:first-child { display: none; } }

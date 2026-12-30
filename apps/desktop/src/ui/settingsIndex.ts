@@ -125,6 +125,8 @@ const ROWS = [
   { key: 'experimental.undo', page: 'Chat', group: 'Conversations', label: 'Undo', keywords: 'archive delete eight seconds restore' },
   { key: 'settled.autoDelete.enabled', page: 'Chat', group: 'Settled chats', label: 'Delete settled chats after a while', keywords: 'settled clean up old remove automatic' },
   { key: 'settled.autoDelete.afterHours', page: 'Chat', group: 'Settled chats', label: 'Delete them after', keywords: 'settled hours days weeks' },
+  { key: 'storage.toolOutputDays', page: 'Chat', group: 'Storage', label: 'Clear old step output', keywords: 'storage disk space database size clean up commands tools logs' },
+  { key: 'experimental.sessionAwareness', page: 'Chat', group: 'What an employee reads first', label: 'Who else is working', keywords: 'aware other sessions devices computers linked online note' },
   { key: 'prompts.contextFirst', page: 'Chat', group: 'What an employee reads first', label: 'Context before your message', keywords: 'prompt order context first instructions compare' },
 
   { key: 'manager.profile', via: 'method', page: 'Manager', group: 'Profile', label: 'CEO', keywords: 'chief of staff model personality name look manager leader' },

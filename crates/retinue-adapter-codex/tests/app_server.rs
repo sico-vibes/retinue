@@ -531,6 +531,154 @@ async fn stored_thread_is_rejected_only_when_provider_reports_missing_identity()
     let _ = std::fs::remove_dir_all(runtime.cwd.unwrap());
 }
 
+/// An archived thread is unarchived once, for the exact thread asked for, then
+/// resumed with its context and the prompt is sent exactly once.
+#[tokio::test]
+async fn archived_thread_is_unarchived_once_and_resumed_with_its_context() {
+    let (runtime, record) = setup(Some("archived"));
+    let adapter = CodexAdapter::default();
+    let (tx, _rx) = tokio::sync::mpsc::channel(32);
+    let created = adapter.new_session(&runtime, new_request("archived-open", runtime.cwd.clone().unwrap(), opts()), tx).await.unwrap();
+    let provider_id = created.provider_session_id.clone();
+    adapter.close_session(&created).await.unwrap();
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    let resumed = adapter
+        .resume_session(
+            &runtime,
+            ResumeSessionRequest {
+                session_id: "archived-open".into(),
+                provider_session_id: provider_id.clone(),
+                project_path: runtime.cwd.clone().unwrap(),
+                exec_options: opts(),
+            },
+            tx,
+        )
+        .await
+        .expect("the archived thread is unarchived and resumed");
+    assert_eq!(resumed.provider_session_id, provider_id);
+    adapter
+        .prompt(&resumed, PromptRequest { attachments: Vec::new(), turn_id: "archived-turn".into(), text: "hello".into(), exec_options: opts() })
+        .await
+        .unwrap();
+    let mut answered = None;
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap();
+        match event {
+            AgentEvent::AssistantDelta { text } => answered = Some(text),
+            AgentEvent::TurnCompleted => break,
+            _ => {}
+        }
+    }
+    assert_eq!(answered.as_deref(), Some(format!("answer:{provider_id}").as_str()), "the resumed thread carries its context");
+    let calls = log(&record);
+    let methods: Vec<&str> = calls.iter().filter_map(|row| row["method"].as_str()).collect();
+    let first_resume = methods.iter().position(|method| *method == "thread/resume").expect("the resume is attempted");
+    assert_eq!(&methods[first_resume..first_resume + 3], ["thread/resume", "thread/unarchive", "thread/resume"]);
+    let unarchives: Vec<&Value> = calls.iter().filter(|row| row["method"] == "thread/unarchive").collect();
+    assert_eq!(unarchives.len(), 1, "only one unarchive call");
+    assert_eq!(unarchives[0]["params"]["threadId"], provider_id, "only the resumed thread is unarchived");
+    assert_eq!(method_count(&record, "thread/start"), 1, "no fresh thread is started");
+    let turns: Vec<&Value> = calls.iter().filter(|row| row["method"] == "turn/start").collect();
+    assert_eq!(turns.len(), 1, "the prompt is sent exactly once");
+    assert_eq!(turns[0]["params"]["threadId"], provider_id);
+    assert_eq!(turns[0]["params"]["input"][0]["textExact"], true, "the prompt text is sent once");
+    adapter.close_session(&resumed).await.unwrap();
+    let _ = std::fs::remove_dir_all(runtime.cwd.unwrap());
+}
+
+/// A refused unarchive, or a thread still archived after it, is a
+/// `ResumeRejected` so the daemon starts a fresh session.
+#[tokio::test]
+async fn refused_or_still_archived_unarchive_is_resume_rejected_once() {
+    for mode in ["unarchive-refused", "archived-still"] {
+        let (runtime, record) = setup(Some(mode));
+        let adapter = CodexAdapter::default();
+        let (tx, _rx) = tokio::sync::mpsc::channel(8);
+        let result = adapter
+            .resume_session(
+                &runtime,
+                ResumeSessionRequest {
+                    session_id: format!("archived-{mode}"),
+                    provider_session_id: "saved-thread".into(),
+                    project_path: runtime.cwd.clone().unwrap(),
+                    exec_options: opts(),
+                },
+                tx,
+            )
+            .await;
+        assert!(matches!(result, Err(AdapterError::ResumeRejected)), "mode {mode}: {result:?}");
+        let calls = log(&record);
+        assert_eq!(calls.iter().filter(|row| row["method"] == "thread/unarchive").count(), 1, "mode {mode}");
+        assert_eq!(calls.iter().find(|row| row["method"] == "thread/unarchive").unwrap()["params"]["threadId"], "saved-thread", "mode {mode}");
+        let resumes = calls.iter().filter(|row| row["method"] == "thread/resume").count();
+        assert_eq!(resumes, if mode == "archived-still" { 2 } else { 1 }, "mode {mode}: no retry loop");
+        assert_eq!(calls.iter().filter(|row| row["method"] == "thread/start").count(), 0, "mode {mode}: the adapter hands fresh-session choice to the daemon");
+        let _ = std::fs::remove_dir_all(runtime.cwd.unwrap());
+    }
+}
+
+/// The reconnect path after a crashed process heals an archived thread the same
+/// way and still sends the next prompt once.
+#[tokio::test]
+async fn archived_thread_heals_on_the_crash_reconnect_path() {
+    let (runtime, record) = setup(Some("archived"));
+    let adapter = std::sync::Arc::new(CodexAdapter::with_idle_shutdown(Duration::from_secs(2)));
+    let cwd = runtime.cwd.clone().unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    let handle = adapter.new_session(&runtime, new_request("archived-reconnect", cwd.clone(), opts()), tx).await.unwrap();
+    let provider_id = handle.provider_session_id.clone();
+    start_prompt(adapter.clone(), handle.clone(), "crash-turn", "crash").await.unwrap().unwrap();
+    loop {
+        if matches!(tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.unwrap(), Some(AgentEvent::Error { .. })) { break; }
+    }
+    start_prompt(adapter.clone(), handle.clone(), "after-turn", "hello").await.unwrap().unwrap();
+    let mut answered = None;
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap();
+        match event {
+            AgentEvent::AssistantDelta { text } => answered = Some(text),
+            AgentEvent::TurnCompleted => break,
+            _ => {}
+        }
+    }
+    assert_eq!(answered.as_deref(), Some(format!("answer:{provider_id}").as_str()));
+    let calls = log(&record);
+    assert_eq!(calls.iter().filter(|row| row["method"] == "thread/unarchive").count(), 1);
+    assert_eq!(calls.iter().find(|row| row["method"] == "thread/unarchive").unwrap()["params"]["threadId"], provider_id);
+    let hello_turns: Vec<&Value> = calls.iter().filter(|row| row["method"] == "turn/start" && row["params"]["input"][0]["textExact"] == true).collect();
+    assert_eq!(hello_turns.len(), 1, "the next prompt is sent exactly once");
+    assert_eq!(hello_turns[0]["params"]["threadId"], provider_id);
+    adapter.close_session(&handle).await.unwrap();
+    adapter.shutdown().await;
+    let _ = std::fs::remove_dir_all(cwd);
+    let _ = std::fs::remove_dir_all(record.parent().unwrap());
+}
+
+/// `configWarning`, `deprecationNotice` and `warning` arrive before any thread
+/// exists and carry no thread id; they reach the session as Config notices.
+#[tokio::test]
+async fn process_wide_config_warnings_reach_the_session_as_config_notices() {
+    let (runtime, _record) = setup(Some("startup-warnings"));
+    let adapter = CodexAdapter::default();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+    let handle = adapter.new_session(&runtime, qnew(), tx).await.unwrap();
+    let mut texts = Vec::new();
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await.unwrap().unwrap();
+        if let AgentEvent::Notice { text, kind } = event {
+            assert_eq!(kind, NoticeKind::Config, "a process-wide warning is configuration");
+            texts.push(text);
+            if texts.len() == 3 { break; }
+        }
+    }
+    assert!(texts.iter().any(|text| text.contains("rmcp_client")));
+    assert!(texts.iter().any(|text| text.contains("deprecated")));
+    assert!(texts.iter().any(|text| text.contains("Under-development")));
+    adapter.close_session(&handle).await.unwrap();
+    let _ = std::fs::remove_dir_all(runtime.cwd.unwrap());
+}
+
 #[tokio::test]
 async fn context_overflow_is_reported_as_a_typed_adapter_event() {
     let (runtime, _) = setup(Some("context"));

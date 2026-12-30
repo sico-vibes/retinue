@@ -158,6 +158,7 @@ const ERROR_CLASSES: &[&str] = &[
     "tool_error",
     "unauthenticated",
     "unsupported",
+    "usage_limit",
 ];
 
 /// The Settings screens a `screen.*` event may name. The list is fixed so a

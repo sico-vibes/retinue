@@ -10,6 +10,17 @@ describe('conversation timeline', () => {
     expect(result.map((item) => item.id)).toEqual(['message:ask', 'message:answer'])
   })
 
+  it('says once that it picked up again after a usage limit, whichever kind the daemon sends', () => {
+    for (const kind of ['auto_retry', 'watchdog_continuation']) {
+      const items = buildConversationItems({ id: 's', messages: [
+        { id: 'u', role: 'user', content: 'Refactor it.' },
+        { id: 'n', role: 'notice', content: 'Picking up where it left off', meta: { kind: 'watchdog_continuation', reason: 'limit_reset' } },
+        { id: 'c', role: 'user', content: 'Continue where you left off.', meta: { kind, reason: 'limit_reset' } },
+      ] } as never)
+      expect(items.map((item) => item.id), kind).toEqual(['message:u', 'message:c'])
+    }
+  })
+
   it('keeps daemon messages, tools, and file changes in sequence order with stable IDs', () => {
     const result = buildConversationItems({
       id: 'session-a', runtimeId: 'runtime-a',

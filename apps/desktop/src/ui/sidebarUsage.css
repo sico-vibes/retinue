@@ -6,6 +6,11 @@
 .sidebar-usage .quota-meter { min-width: 24px; flex: 1 1 auto; width: auto; }
 .sidebar-usage-value { flex: 0 0 auto; color: var(--text-1); font-size: var(--fs-xs); font-weight: 500; font-variant-numeric: tabular-nums; }
 .sidebar-usage-value.tone-critical { color: var(--status-danger-text, var(--status-danger)); }
+/* A failed check keeps the last reading in the card, quieter, with its age in the title and name. */
+.sidebar-usage.is-stale .usage-ring-value { stroke: var(--text-3); }
+.sidebar-usage.is-stale .sidebar-usage-value { color: var(--text-2); font-weight: 400; }
+/* No usable reading: one short line in the same place, never an empty card. */
+.usage-empty-line { min-width: 0; flex: 1 1 auto; overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .foot-row { transition: none; } }
 
 /* Professional mode: the open conversation's provider, with its 5-hour and weekly limits one under the other. */

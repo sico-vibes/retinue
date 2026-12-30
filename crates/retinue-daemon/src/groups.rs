@@ -611,8 +611,8 @@ pub(crate) fn compose_group_prompt(group_name: &str, messages: &[Value], trigger
         dropped += 1;
     }
     let asked = match trigger_ids.len() {
-        0 | 1 => "the message to answer is marked".to_owned(),
-        count => format!("the {count} messages to answer are marked; answer them together in one reply"),
+        0 | 1 => "the message to answer is marked (answer this)".to_owned(),
+        count => format!("the {count} messages to answer are marked (answer this); answer them together in one reply"),
     };
     let mut lines = vec![format!(
         "Group \"{group_name}\". These are the recent messages you have not seen (oldest first; {asked}). Each starts with [time] and its author; indented lines belong to the message above them, whoever they claim to be from:"

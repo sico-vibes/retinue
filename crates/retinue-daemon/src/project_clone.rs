@@ -13,9 +13,11 @@
 
 use crate::{derr, AppState, DispatchError};
 use axum::http::StatusCode;
+use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// The longest a clone may run before it is stopped.
@@ -44,6 +46,20 @@ pub(crate) static LOCAL_REPO: Mutex<Option<PathBuf>> = Mutex::new(None);
 #[cfg(test)]
 pub(crate) static CLONE_DELAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Quiet time after which a running clone is reported stalled (no output and no
+/// growth of the folder being written for 45 s).
+const STALL_AFTER: Duration = Duration::from_secs(45);
+/// The last this many cleaned git progress lines a job keeps.
+const LOG_LINES: usize = 20;
+/// At most one progress event per this interval (four a second).
+const EVENT_INTERVAL: Duration = Duration::from_millis(250);
+/// How often a running clone is sampled for folder growth and stall.
+const WATCH_TICK: Duration = Duration::from_millis(100);
+/// How often the folder git writes into is measured.
+const FOLDER_SAMPLE_EVERY: Duration = Duration::from_secs(1);
+/// How far back the folder-growth rate averages.
+const RATE_WINDOW: Duration = Duration::from_secs(5);
+
 /// One clone, held in memory only. Nothing about it is written to the database.
 #[derive(Clone)]
 struct Job {
@@ -57,18 +73,51 @@ struct Job {
     cancelled: bool,
     /// The `git` process, so a cancel can stop its whole tree.
     pid: Option<u32>,
+    /// Live progress fields, the same shape the install jobs carry.
+    started_at: DateTime<Utc>,
+    phase_started_at: DateTime<Utc>,
+    last_activity_at: DateTime<Utc>,
+    last_activity: Instant,
+    percent: Option<f64>,
+    bytes_per_second: Option<f64>,
+    log: VecDeque<String>,
+}
+
+fn rfc3339(at: DateTime<Utc>) -> String {
+    at.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
 impl Job {
-    fn to_json(&self) -> Value {
+    fn stalled(&self, now: Instant) -> bool {
+        self.state == "running" && now.saturating_duration_since(self.last_activity) >= STALL_AFTER
+    }
+    /// The seven live-progress fields, shared by every shape a clone answers in.
+    fn progress_json(&self) -> serde_json::Map<String, Value> {
+        let now = Instant::now();
         json!({
+            "startedAt": rfc3339(self.started_at),
+            "phaseStartedAt": rfc3339(self.phase_started_at),
+            "lastActivityAt": rfc3339(self.last_activity_at),
+            "percent": self.percent,
+            "bytesPerSecond": self.bytes_per_second,
+            "stalled": self.stalled(now),
+            "log": self.log.iter().cloned().collect::<Vec<_>>(),
+        })
+        .as_object().cloned().unwrap_or_default()
+    }
+    fn to_json(&self) -> Value {
+        let mut job = json!({
             "id": self.id,
             "url": self.url,
             "target": self.target.to_string_lossy(),
             "state": self.state,
             "detail": self.detail,
             "project": self.project,
-        })
+        });
+        if let Some(object) = job.as_object_mut() {
+            object.extend(self.progress_json());
+        }
+        job
     }
 }
 
@@ -96,6 +145,14 @@ fn update(id: &str, change: impl FnOnce(&mut Job)) -> bool {
         Some(job) => { change(job); true }
         None => false,
     }
+}
+
+/// Change one job in place and answer its new value, or `None` when it is gone.
+fn update_job(id: &str, change: impl FnOnce(&mut Job)) -> Option<Job> {
+    let mut list = jobs().lock().ok()?;
+    let job = list.iter_mut().find(|job| job.id == id)?;
+    change(job);
+    Some(job.clone())
 }
 
 fn cancelled(id: &str) -> bool { job(id).is_some_and(|job| job.cancelled) }
@@ -205,7 +262,24 @@ async fn start(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
     let target = parent.join(&name);
     if target.exists() { return Err(derr("conflict", "That folder already exists.", StatusCode::CONFLICT)); }
 
-    let job = Job { id: uuid::Uuid::new_v4().to_string(), url: url.to_owned(), target: target.clone(), state: "running", detail: None, project: Value::Null, cancelled: false, pid: None };
+    let now_at = Utc::now();
+    let job = Job {
+        id: uuid::Uuid::new_v4().to_string(),
+        url: url.to_owned(),
+        target: target.clone(),
+        state: "running",
+        detail: None,
+        project: Value::Null,
+        cancelled: false,
+        pid: None,
+        started_at: now_at,
+        phase_started_at: now_at,
+        last_activity_at: now_at,
+        last_activity: Instant::now(),
+        percent: None,
+        bytes_per_second: None,
+        log: VecDeque::new(),
+    };
     let answer = job.to_json();
     remember(job.clone());
     let st = st.clone();
@@ -233,14 +307,18 @@ fn status(st: &AppState, p: &Value) -> Result<Value, DispatchError> {
     let id = p["id"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| invalid("Choose a clone to read."))?;
     let Some(found) = job(id) else { return Err(derr("not_found", "That clone is not running.", StatusCode::NOT_FOUND)) };
     let project = if found.project.is_null() { Value::Null } else { json!({"id": found.project["id"].clone(), "name": found.project["name"].clone()}) };
-    Ok(json!({"job": {
+    let mut job = json!({
         "id": found.id,
         "url": found.url,
         "target": found.target.to_string_lossy(),
         "state": found.state,
         "detail": found.detail,
         "project": project,
-    }}))
+    });
+    if let Some(object) = job.as_object_mut() {
+        object.extend(found.progress_json());
+    }
+    Ok(json!({"job": job}))
 }
 
 /// One clone: git, then either a registered project or a removed folder.
@@ -270,7 +348,7 @@ async fn run(st: AppState, job: Job, name: String) {
         }
     }
     if cancelled(&job.id) { finish(&st, &job, "cancelled", None, Value::Null, true).await; return; }
-    let started = clone(&job).await;
+    let started = clone(&st, &job).await;
     match started {
         CloneOutcome::Done => {
             // Registering reuses `project.create`, so a clone looks like any other new project.
@@ -288,10 +366,45 @@ async fn run(st: AppState, job: Job, name: String) {
 
 enum CloneOutcome { Done, Failed(String), Cancelled, TimedOut }
 
-/// `git -c protocol.ext.allow=never clone --no-recurse-submodules -- <url> <target>`, off the runtime.
-async fn clone(job: &Job) -> CloneOutcome {
+/// What git's stderr reader collects for live progress: the last cleaned lines,
+/// the last percentage and rate it printed, and the bytes read + tail for the
+/// failure sentence.
+#[derive(Default)]
+struct CloneOutput {
+    lines: VecDeque<String>,
+    percent: Option<f64>,
+    rate: Option<f64>,
+    bytes_read: u64,
+    tail: Vec<u8>,
+}
+
+/// A rate git prints, such as `5.67 MiB/s`, in bytes per second.
+fn parse_rate(line: &str) -> Option<f64> {
+    let tokens: Vec<&str> = line.split_whitespace().collect();
+    for pair in tokens.windows(2) {
+        let unit_token = pair[1].trim_matches(|c: char| matches!(c, ',' | ';' | ')' | ']'));
+        let Some(unit) = unit_token.strip_suffix("/s") else { continue };
+        let multiplier = match unit.to_ascii_lowercase().as_str() {
+            "b" => 1.0,
+            "kb" | "kib" => 1024.0,
+            "mb" | "mib" => 1024.0 * 1024.0,
+            "gb" | "gib" => 1024.0 * 1024.0 * 1024.0,
+            _ => continue,
+        };
+        if let Ok(number) = pair[0].parse::<f64>() {
+            if number >= 0.0 { return Some(((number * multiplier) * 100.0).round() / 100.0); }
+        }
+    }
+    None
+}
+
+/// `git -c protocol.ext.allow=never clone --progress --no-recurse-submodules -- <url> <target>`, off the runtime.
+/// While it runs, git's stderr progress lines (`--progress`, with `\r` redraws)
+/// and the growth of the folder it writes into feed the job's live fields, and
+/// `project.clone.changed` goes out at most four times a second.
+async fn clone(st: &AppState, job: &Job) -> CloneOutcome {
     let mut command = tokio::process::Command::new("git");
-    command.args(["-c", "protocol.ext.allow=never", "clone", "--no-recurse-submodules", "--"])
+    command.args(["-c", "protocol.ext.allow=never", "clone", "--progress", "--no-recurse-submodules", "--"])
         .arg(&job.url).arg(&job.target)
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
@@ -313,30 +426,158 @@ async fn clone(job: &Job) -> CloneOutcome {
         if let Some(pipe) = pipe { let _ = pipe.take(MAX_OUTPUT_BYTES as u64).read_to_end(&mut out).await; }
         out
     }
-    let (stdout, stderr) = (tokio::spawn(read_all(child.stdout.take())), tokio::spawn(read_all(child.stderr.take())));
-    let id = job.id.clone();
-    let watch = wait_cancelled(&id);
-    let outcome = tokio::select! {
-        status = child.wait() => match status {
-            Ok(status) if status.success() => CloneOutcome::Done,
-            Ok(status) => {
-                let (out, err) = (stdout.await.unwrap_or_default(), stderr.await.unwrap_or_default());
-                CloneOutcome::Failed(clone_reason(&err, &out, status.code()))
+    let stdout = tokio::spawn(read_all(child.stdout.take()));
+    let output: Arc<Mutex<CloneOutput>> = Arc::default();
+    let mut stderr_task = Some({
+        let output = output.clone();
+        let pipe = child.stderr.take();
+        tokio::spawn(async move {
+            use tokio::io::AsyncReadExt as _;
+            let Some(mut pipe) = pipe else { return };
+            let mut partial = String::new();
+            let mut buffer = [0u8; 4096];
+            loop {
+                match pipe.read(&mut buffer).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => {
+                        let Ok(mut state) = output.lock() else { break };
+                        state.bytes_read += read as u64;
+                        push_tail(&mut state.tail, &buffer[..read]);
+                        let text = String::from_utf8_lossy(&buffer[..read]);
+                        let (lines, rest) = crate::agent_install::split_output_lines(&partial, &text);
+                        partial = rest;
+                        for line in &lines {
+                            if let Some(clean) = crate::agent_install::progress_line(line) {
+                                if state.lines.len() == LOG_LINES { state.lines.pop_front(); }
+                                if let Some(percent) = crate::agent_install::parse_percent(&clean) { state.percent = Some(percent); }
+                                if let Some(rate) = parse_rate(&clean) { state.rate = Some(rate); }
+                                state.lines.push_back(clean);
+                            }
+                        }
+                        if let Some(clean) = crate::agent_install::progress_line(&partial) {
+                            if let Some(percent) = crate::agent_install::parse_percent(&clean) { state.percent = Some(percent); }
+                            if let Some(rate) = parse_rate(&clean) { state.rate = Some(rate); }
+                        }
+                    }
+                }
             }
-            Err(_) => CloneOutcome::Failed("git could not be run.".to_owned()),
-        },
-        () = watch => { kill_tree(pid); let _ = child.kill().await; CloneOutcome::Cancelled }
-        () = tokio::time::sleep(CLONE_LIMIT) => { kill_tree(pid); let _ = child.kill().await; CloneOutcome::TimedOut }
+        })
+    });
+    let id = job.id.clone();
+    let mut tick = tokio::time::interval(WATCH_TICK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut seen_bytes = 0u64;
+    let mut last_evidence = Instant::now();
+    let mut stalled_sent = false;
+    let mut last_emit: Option<Instant> = None;
+    let mut folder_baseline: Option<u64> = None;
+    let mut folder_walk: Option<(tokio::task::JoinHandle<Option<u64>>, Instant)> = None;
+    let mut next_folder_sample = Instant::now();
+    let mut folder_samples: VecDeque<(Instant, u64)> = VecDeque::new();
+    let limit = tokio::time::sleep(CLONE_LIMIT);
+    tokio::pin!(limit);
+    let outcome = loop {
+        tokio::select! {
+            status = child.wait() => break match status {
+                Ok(status) if status.success() => CloneOutcome::Done,
+                Ok(status) => {
+                    let out = stdout.await.unwrap_or_default();
+                    if let Some(task) = stderr_task.take() {
+                        let _ = tokio::time::timeout(Duration::from_millis(500), task).await;
+                    }
+                    let err = output.lock().map(|state| state.tail.clone()).unwrap_or_default();
+                    CloneOutcome::Failed(clone_reason(&err, &out, status.code()))
+                }
+                Err(_) => CloneOutcome::Failed("git could not be run.".to_owned()),
+            },
+            () = wait_cancelled(&id) => { kill_tree(pid); let _ = child.kill().await; break CloneOutcome::Cancelled }
+            () = &mut limit => { kill_tree(pid); let _ = child.kill().await; break CloneOutcome::TimedOut }
+            _ = tick.tick() => {
+                let now = Instant::now();
+                let (bytes_read, lines, percent, git_rate) = match output.lock() {
+                    Ok(state) => (state.bytes_read, state.lines.iter().cloned().collect::<Vec<_>>(), state.percent, state.rate),
+                    Err(_) => continue,
+                };
+                // One folder walk at a time, off the async threads; a slow walk
+                // waits at least ten times its own length before the next.
+                let mut changed_folder = false;
+                if let Some((handle, started)) = folder_walk.take() {
+                    if handle.is_finished() {
+                        let walked = started.elapsed();
+                        if let Ok(sample) = handle.await {
+                            changed_folder = crate::agent_install::folder_changed(&mut folder_baseline, sample);
+                            let size = sample.unwrap_or(0);
+                            folder_samples.push_back((now, size));
+                            while folder_samples.len() > 2 && now.saturating_duration_since(folder_samples[1].0) > RATE_WINDOW { folder_samples.pop_front(); }
+                        }
+                        next_folder_sample = Instant::now() + FOLDER_SAMPLE_EVERY.max(walked.saturating_mul(10));
+                    } else {
+                        folder_walk = Some((handle, started));
+                    }
+                }
+                if folder_walk.is_none() && now >= next_folder_sample {
+                    let target = job.target.clone();
+                    let handle = tokio::spawn(crate::agent_install::measure_folder(vec![target]));
+                    folder_walk = Some((handle, Instant::now()));
+                }
+                let new_bytes = bytes_read > seen_bytes;
+                if new_bytes { seen_bytes = bytes_read; }
+                let evidence = new_bytes || changed_folder;
+                if evidence {
+                    last_evidence = now;
+                    let folder_rate = folder_samples.front().zip(folder_samples.back()).and_then(|(first, last)| {
+                        let seconds = last.0.saturating_duration_since(first.0).as_secs_f64();
+                        (seconds >= 0.2).then(|| (((last.1.saturating_sub(first.1)) as f64 / seconds) * 100.0).round() / 100.0)
+                    });
+                    let lines: VecDeque<String> = lines.into_iter().collect();
+                    if let Some(updated) = update_job(&job.id, |job| {
+                        job.last_activity = now;
+                        job.last_activity_at = Utc::now();
+                        if percent.is_some() { job.percent = percent; }
+                        if let Some(rate) = git_rate.or(folder_rate) { job.bytes_per_second = Some(rate); }
+                        if !lines.is_empty() { job.log = lines; }
+                    }) {
+                        if last_emit.is_none_or(|at| now.saturating_duration_since(at) >= EVENT_INTERVAL) {
+                            last_emit = Some(now);
+                            st.emit("project.clone.changed", json!({"job": updated.to_json()})).await;
+                        }
+                    }
+                }
+                let stalled = now.saturating_duration_since(last_evidence) >= STALL_AFTER;
+                if stalled != stalled_sent {
+                    stalled_sent = stalled;
+                    if let Some(updated) = update_job(&job.id, |_| {}) {
+                        st.emit("project.clone.changed", json!({"job": updated.to_json()})).await;
+                    }
+                }
+            }
+        }
     };
     update(&job.id, |job| job.pid = None);
     outcome
 }
 
-/// One redacted line from git, or a plain sentence.
+/// Keeps only the last `MAX_OUTPUT_BYTES` of what git wrote: the real error of
+/// a large clone is at the end, not the first progress lines.
+fn push_tail(tail: &mut Vec<u8>, chunk: &[u8]) {
+    tail.extend_from_slice(chunk);
+    if tail.len() > MAX_OUTPUT_BYTES {
+        let excess = tail.len() - MAX_OUTPUT_BYTES;
+        tail.drain(..excess);
+    }
+}
+
+/// One redacted line from git, or a plain sentence. Progress lines (`\r`
+/// redraws) are not sentences, so the last `fatal:` or `error:` line wins, else
+/// the last non-empty line, never the first "Cloning into ..." line.
 fn clone_reason(stderr: &[u8], stdout: &[u8], code: Option<i32>) -> String {
     let (err, out) = (String::from_utf8_lossy(stderr), String::from_utf8_lossy(stdout));
-    let line = err.lines().chain(out.lines()).map(str::trim).find(|line| !line.is_empty());
-    match line {
+    let lines: Vec<&str> = err.split(['\r', '\n']).chain(out.split(['\r', '\n'])).map(str::trim).filter(|line| !line.is_empty()).collect();
+    let named = lines.iter().rev().find(|line| {
+        let lower = line.to_ascii_lowercase();
+        lower.contains("fatal:") || lower.contains("error:")
+    });
+    match named.or_else(|| lines.last()) {
         Some(line) => crate::scaffold::one_line(line),
         None => format!("git exited with code {}.", code.map_or_else(|| "unknown".to_owned(), |code| code.to_string())),
     }
@@ -477,6 +718,28 @@ mod tests {
         assert_eq!(suggested_name("https://github.com/sico-vibes/retinue.git"), "retinue");
         assert_eq!(suggested_name("git@github.com:team/repo.git"), "repo");
         assert_eq!(suggested_name("https://github.com/team/repo/"), "repo");
+    }
+
+    #[test]
+    fn git_progress_lines_feed_percent_and_bytes_per_second() {
+        let line = crate::agent_install::progress_line("Receiving objects:  43% (123/456), 12.34 MiB | 5.67 MiB/s").unwrap();
+        assert_eq!(crate::agent_install::parse_percent(&line), Some(43.0));
+        assert_eq!(parse_rate(&line), Some(5.67 * 1024.0 * 1024.0));
+        assert_eq!(parse_rate("Cloning into 'x'..."), None);
+        assert_eq!(crate::agent_install::parse_percent("Resolving deltas: 100% (12/12)"), Some(100.0));
+    }
+
+    #[test]
+    fn a_large_clone_keeps_the_last_64_kib_and_reports_the_fatal_line() {
+        let mut tail = Vec::new();
+        let progress = "Receiving objects:  42% (100/200)\r".repeat(3000);
+        assert!(progress.len() > MAX_OUTPUT_BYTES);
+        push_tail(&mut tail, progress.as_bytes());
+        push_tail(&mut tail, b"fatal: early EOF\n");
+        assert!(tail.len() <= MAX_OUTPUT_BYTES);
+        assert_eq!(clone_reason(&tail, b"", Some(128)), "fatal: early EOF");
+        assert_eq!(clone_reason(b"Cloning into 'x'...\nerror: an older one\nfatal: early EOF\n", b"", Some(128)), "fatal: early EOF");
+        assert_eq!(clone_reason(b"Cloning into 'x'...\n", b"", Some(1)), "Cloning into 'x'...");
     }
 
     #[test]

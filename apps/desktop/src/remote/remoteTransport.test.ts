@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   BACKOFF_CAP_MS,
   CURSOR_STORAGE_KEY,
+  EARLY_PROBE_PATH,
   RemoteCallError,
   backoffDelay,
   codeForStatus,
@@ -481,5 +482,121 @@ describe('backoff shape', () => {
       expect(delay).toBeGreaterThanOrEqual(previous)
       previous = delay
     }
+  })
+})
+
+describe('early probe during backoff (29 December 2026, T3 PR 64147)', () => {
+  const pingUp = () => jsonResponse({ ok: true, app: 'retinue' })
+
+  it('reconnects during a backoff wait as soon as the cheap ping answers', async () => {
+    vi.useFakeTimers()
+    const { transport, sockets, calls } = harness((url) => (url === '/api/ping' ? pingUp() : okResult(null)))
+    transport.events(() => undefined, () => undefined)
+    sockets[0].open()
+    sockets[0].fail()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(sockets).toHaveLength(2)
+    sockets[1].open()
+    sockets[1].fail()
+    // The second wait is 2 s; the ping answers at about 1 s, so the socket returns early.
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(calls.some((call) => call.url === '/api/ping')).toBe(true)
+    expect(sockets).toHaveLength(3)
+    // The cancelled backoff timer does not open a fourth socket later.
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(sockets).toHaveLength(3)
+  })
+
+  it('keeps the backoff when the ping is refused as a sign-in', async () => {
+    vi.useFakeTimers()
+    const { transport, sockets } = harness((url) => (url === '/api/ping' ? jsonResponse({ ok: false }, 401) : okResult(null)))
+    transport.events(() => undefined, () => undefined)
+    sockets[0].open()
+    sockets[0].fail()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(sockets).toHaveLength(2)
+    sockets[1].open()
+    sockets[1].fail()
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(sockets).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(700)
+    expect(sockets).toHaveLength(3)
+  })
+
+  it('stops probing while the page is hidden', async () => {
+    vi.useFakeTimers()
+    const visibility = fakeVisibility(false)
+    const { transport, sockets, calls } = harness((url) => (url === '/api/ping' ? pingUp() : okResult(null)), { visibility })
+    transport.events(() => undefined, () => undefined)
+    sockets[0].open()
+    sockets[0].fail()
+    visibility.hidden = true
+    visibility.fire('visibilitychange')
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(calls.filter((call) => call.url === '/api/ping')).toHaveLength(0)
+    expect(sockets).toHaveLength(1)
+  })
+
+  it('stops probing while the device is offline', async () => {
+    vi.useFakeTimers()
+    let online = true
+    const { transport, sockets, calls } = harness((url) => (url === '/api/ping' ? pingUp() : okResult(null)), { online: () => online })
+    transport.events(() => undefined, () => undefined)
+    sockets[0].open()
+    sockets[0].fail()
+    online = false
+    vi.setSystemTime(Date.now() + 0)
+    await vi.advanceTimersByTimeAsync(1300)
+    // The scheduled probe runs once, sees the device is offline and does not fetch;
+    // a fresh wait scheduled while offline does not probe at all.
+    expect(calls.filter((call) => call.url === '/api/ping')).toHaveLength(0)
+  })
+
+  it('caps early probes to the first minute after a loss, then only normal backoff, and restarts on a wake', async () => {
+    vi.useFakeTimers()
+    const visibility = fakeVisibility(false)
+    const sockets: FakeSocket[] = []
+    let pings = 0
+    let autoFail = false
+    // A host that is not answering the ping yet, and sockets that fail at once.
+    const transport = createRemoteTransport({
+      fetch: async (url) => {
+        if (url === EARLY_PROBE_PATH) {
+          pings += 1
+          return jsonResponse({ ok: false }, 503)
+        }
+        return okResult(null)
+      },
+      socket: (url) => {
+        const socket = new FakeSocket(url)
+        sockets.push(socket)
+        if (autoFail) queueMicrotask(() => socket.fail())
+        return socket
+      },
+      storage: new FakeStorage(),
+      visibility,
+      location: { protocol: 'https:', host: 'work-pc.example-tailnet.ts.net' },
+      random: () => 0,
+    })
+    transport.events(() => undefined, () => undefined)
+    sockets[0]!.open()
+    sockets[0]!.fail()
+    autoFail = true
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(pings).toBeGreaterThan(5)
+    await vi.advanceTimersByTimeAsync(32_000) // 62 s after the loss
+    const atClose = pings
+    expect(atClose).toBeGreaterThan(10)
+    const socketsAtClose = sockets.length
+    await vi.advanceTimersByTimeAsync(180_000)
+    expect(pings, 'no early probes after the first minute').toBe(atClose)
+    expect(sockets.length, 'the normal backoff still retries').toBeGreaterThan(socketsAtClose)
+    // Waking the page opens a fresh window.
+    await vi.advanceTimersByTimeAsync(0)
+    visibility.hidden = false
+    visibility.fire('visibilitychange')
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(pings, 'probes resume after a wake').toBeGreaterThan(atClose)
+    transport.dispose()
   })
 })

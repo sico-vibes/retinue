@@ -2,6 +2,11 @@
 
 How work is split and run: lanes, pipelines, owner directions and this skill itself. Part of the living log indexed in [../lessons.md](../lessons.md).
 
+## 2026-12-30 · Process · A test that races a short limit fails only in a full run
+
+- **Symptom:** `project_share_tests::a_link_clones_on_the_other_machine_and_reads_its_progress` failed once in a full run at `machine.clone.status` and passed alone. It polled every 25 ms, while the gateway's token bucket allows 20 requests a second (burst 40); a clone slowed by the full suite outlasted the burst and the status call came back `rate_limited`.
+- **Fix:** ask at a pace the limit allows (100 ms, half the sustained rate) and let the test watch for the state itself with a generous time limit. Do not raise the gateway's limit to make a test pass; the next test with the same shape fails the same way.
+
 ## 2026-12-14 · Process · `gh pr merge` does not wait for green: read the checks first
 
 - **What:** #59 was merged with `daemonTests` and `linux` failing; `main` has no branch protection, so `gh pr merge` merged a red PR. The failure was `spawn_window_tests` (four test `git` spawns in `worktree_projects.rs` without `hide_std_window`), fixed in the next PR.

@@ -1,32 +1,61 @@
-# Retinue
+<p align="center">
+  <img src="assets/icon/512x512.png" alt="Retinue logo" width="128" height="128">
+</p>
 
-![Retinue](assets/icon/256x256.png)
+<h1 align="center">Retinue</h1>
 
-> **What this is:** the front page of the repository: what Retinue is, how to run and test it, where the project files are, and where the documentation starts.
-> **Status:** current for 0.3.1 and `main` on 24 December 2026.
-> **Last updated:** 2026-12-24
+<p align="center">
+  The coding agents you already use, working together as a team on your own computer.
+</p>
 
-Retinue is a local desktop app for Windows and Linux. It runs the coding agents you already have as a team of named employees. A React and Tauri window and a small companion window share state from the `retinued` daemon. Each coding agent keeps its own sign-in.
+<p align="center">
+  <a href="https://github.com/sico-vibes/retinue/releases/latest"><strong>Download</strong></a> ·
+  <a href="docs/library/content/overview.md">Guides</a> ·
+  <a href="CHANGELOG.md">What changed</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="SECURITY.md">Security</a>
+</p>
 
-- **Coding agents:** Claude Code, Codex and OpenCode. Antigravity and Grok Build are optional and off until you turn them on.
-- **Platforms:** Windows (installer) and Linux (AppImage, deb and rpm, x86_64). There is no macOS build.
-- **Also in the app:** groups, a task board, schedules, approvals, a phone page (Remote), the same window in a browser (Retinue Web) and an MCP server for other agents.
+> **What this is:** the front page of the repository: what Retinue is, how to install it, how to run and test it, and where the documentation starts.
+> **Status:** current for 0.4.0 and `main` on 29 December 2026.
+> **Last updated:** 2026-12-29
 
-**Version 0.3.1** (`Cargo.toml` and `package.json`). What changed: [CHANGELOG.md](CHANGELOG.md) and the [release notes](docs/releases/0.3.1.md). What is still open before a release: [release checklist](docs/operations/release-checklist.md).
+Retinue is a desktop app for Windows and Linux that runs Claude Code, Codex, OpenCode, Antigravity and Grok Build as named employees. Each has its own conversations, projects and permissions. Everything runs on your machine, and each coding agent keeps its own sign-in.
+
+## What you can do
+
+| | |
+| --- | --- |
+| **Run a team** | Give each employee a name, a role and a coding agent. A CEO can split work up, hand it out and report back. |
+| **Follow the work** | Groups, a task board, schedules, reviews of changed files and pull request checks. |
+| **Stay in control** | Approval modes for each conversation, usage limits with their reset time, and sending or steering while an agent works. |
+| **Work from anywhere** | A phone page (Remote), the same window in a browser (Retinue Web), and other computers of yours that run Retinue. |
+| **Connect other tools** | An MCP server, so another agent can see the team, send work and read the reply. |
+
+## Install
+
+Download the file for your system from the [latest release](https://github.com/sico-vibes/retinue/releases/latest).
+
+| System | File |
+| --- | --- |
+| Windows (x64) | `Retinue_<version>_x64-setup.exe` |
+| Linux, any distribution (x86_64) | `Retinue_<version>_amd64.AppImage` |
+| Debian and Ubuntu | `Retinue_<version>_amd64.deb` |
+| Fedora and openSUSE | `Retinue-<version>-1.x86_64.rpm` |
+
+Each release has a `SHA256SUMS.txt` to check the download against. The Windows installer is not Authenticode-signed yet (see the [code signing policy](#code-signing-policy)), so Windows may warn before it runs. There is no macOS build.
+
+You also need at least one coding agent. Retinue finds the ones you have, and can install or update the others from **Settings › Coding agents**. Antigravity and Grok Build are off until you turn them on.
 
 ## Documentation
 
-- [The guides](docs/library/content/overview.md): what Retinue is and how to use it. For the guides, the reference pages and every project document in one searchable page, run `npm run docs:build` and open `docs/DOCUMENTATION.html` in a browser. The page is about 45 MB and is not kept in git.
+- [The guides](docs/library/content/overview.md): what Retinue is and how to use it.
 - [docs/README.md](docs/README.md): the index of every project document, with the current one for each subject.
-- [Design system](docs/design/design-system.md) and [third-party notices](docs/legal/third-party-notices.md).
+- [Release notes for 0.4.0](docs/releases/0.4.0.md) and the [changelog](CHANGELOG.md).
+- [Design system](docs/design/design-system.md), [product](docs/design/product.md) and [approval modes](docs/reference/approval-modes.md).
+- [IPC contract](docs/ipc-contract.md) and [analytics contract](docs/reference/phase-5-analytics-contract.md).
 
-## Project files
-
-- [CHANGELOG.md](CHANGELOG.md): what changed in each release, newest first.
-- [CONTRIBUTING.md](CONTRIBUTING.md): how to set up, check and propose a change.
-- [SECURITY.md](SECURITY.md): how to report a vulnerability privately.
-- [LICENSE](LICENSE) (MIT) and [PRIVACY.md](PRIVACY.md).
-- [AGENTS.md](AGENTS.md): the rules in force for work on this repository.
+To read all of it in one searchable page, run `npm run docs:build` and open `docs/DOCUMENTATION.html` in a browser. The page is about 45 MB and is not kept in git.
 
 ## Local development
 
@@ -63,7 +92,10 @@ An opt-in provider smoke test may use provider quota. A default test pass does n
 
 To build an installer, run `npm run desktop:bundle` on Windows, or follow [docs/operations/linux-desktop.md](docs/operations/linux-desktop.md) on Linux. Updates: [docs/operations/updater.md](docs/operations/updater.md).
 
-## Source map
+What is still open before a release: [release checklist](docs/operations/release-checklist.md). The rules for work on this repository: [AGENTS.md](AGENTS.md).
+
+<details>
+<summary><strong>Source map</strong></summary>
 
 | Path | Responsibility |
 | --- | --- |
@@ -77,9 +109,7 @@ To build an installer, run `npm run desktop:bundle` on Windows, or follow [docs/
 | `tools/retinue-hook/` | Bounded Claude hook helper |
 | `scripts/` | Development, sidecar staging, packaging and repository checks |
 
-## License
-
-Retinue is open source under the [MIT License](LICENSE). The coding agents' logos in the app and on the website are trademarks of their owners and are used only to name those agents. They are not covered by the MIT License.
+</details>
 
 ## Code signing policy
 
@@ -94,9 +124,6 @@ Free code signing is provided by [SignPath.io](https://about.signpath.io), with 
 
 Retinue has no account. It sends nothing to its author unless you turn on usage data, which is off by default. It goes online only for the purposes listed in [PRIVACY.md](PRIVACY.md), such as update checks, which you can turn off.
 
-## References
+## License
 
-- [IPC contract](docs/ipc-contract.md)
-- [Phase 5 analytics contract](docs/reference/phase-5-analytics-contract.md)
-- [Approval modes](docs/reference/approval-modes.md)
-- [Product](docs/design/product.md) and [design](docs/design/design-system.md)
+Retinue is open source under the [MIT License](LICENSE). The coding agents' logos in the app and on the website are trademarks of their owners and are used only to name those agents. They are not covered by the MIT License. Notices for the parts Retinue builds on: [third-party notices](docs/legal/third-party-notices.md).

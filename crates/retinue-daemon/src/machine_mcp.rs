@@ -129,17 +129,37 @@ pub(crate) async fn machine_conversations(st: &AppState, args: &Value) -> Result
 pub(crate) async fn read_machine_conversation(st: &AppState, args: &Value) -> Result<Value, String> {
     let machine = require(args, "machineId")?;
     let session = require(args, "sessionId")?;
-    let read = dispatch(st, "machine.conversation", json!({"machineId": machine, "sessionId": session})).await.map_err(fail)?;
-    let detail = &read["session"];
-    // A machine link keeps the far work log (title, command, output); a phone's does not.
-    let items = crate::external::conversation_items(detail, true);
-    let limit = args.get("limit").and_then(Value::as_u64).map_or(50, |value| value as usize).clamp(1, MAX_PAGE);
-    let mut page = crate::external::conversation_page(items, None, text_arg(args, "beforeMessageId"), limit, READ_MAX_BYTES)?;
-    page["machineId"] = json!(machine);
-    page["sessionId"] = json!(session);
-    page["state"] = detail["state"].clone();
-    page["title"] = detail["title"].clone();
-    Ok(page)
+    // The old item page with its work log: a caller that names `detail`, a
+    // message cursor or a `limit` gets exactly what it got before (29 December 2026, lane C).
+    let legacy = text_arg(args, "detail").is_some() || text_arg(args, "beforeMessageId").is_some() || args.get("limit").is_some_and(|value| !value.is_null());
+    if legacy {
+        let read = dispatch(st, "machine.conversation", json!({"machineId": machine, "sessionId": session})).await.map_err(fail)?;
+        let detail = &read["session"];
+        let summary = text_arg(args, "detail") == Some("summary");
+        let mut items = crate::external::conversation_items(detail, true);
+        if summary {
+            for item in &mut items {
+                if let Some(text) = item["text"].as_str().map(|text| crate::external::cap(text, 400)) { item["text"] = json!(text); }
+            }
+        }
+        let limit = args.get("limit").and_then(Value::as_u64).map_or(50, |value| value as usize).clamp(1, MAX_PAGE);
+        let mut page = crate::external::conversation_page(items, None, text_arg(args, "beforeMessageId"), limit, READ_MAX_BYTES)?;
+        page["machineId"] = json!(machine);
+        page["sessionId"] = json!(session);
+        page["state"] = detail["state"].clone();
+        page["title"] = detail["title"].clone();
+        return Ok(page);
+    }
+    // The compact reader, through the far gateway (`session.read`), so its tier
+    // and redaction decide. An older Retinue there says plainly it needs an update.
+    let mut params = json!({"machineId": machine, "sessionId": session});
+    for key in ["view", "turnId", "find", "cursor", "maxTokens"] {
+        if let Some(value) = args.get(key).filter(|value| !value.is_null()) { params[key] = value.clone(); }
+    }
+    let mut reply = dispatch(st, "machine.read", params).await.map_err(fail)?;
+    reply["machineId"] = json!(machine);
+    reply["sessionId"] = json!(session);
+    Ok(reply)
 }
 
 /// Re-subscribed before the first read, so a change that lands during it is kept.

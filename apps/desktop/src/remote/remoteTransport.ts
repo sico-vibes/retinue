@@ -170,6 +170,16 @@ export const PROTOCOL_VERSION = 1
 export const BACKOFF_BASE_MS = 1_000
 export const BACKOFF_CAP_MS = 30_000
 export const HEALTHY_PERIOD_MS = 30_000
+/**
+ * While a backoff wait runs, probe the host's cheap unauthenticated-safe `GET
+ * /api/ping` about once a second with this much jitter and reconnect on the
+ * first answer (29 December 2026, T3 PR 64147).
+ */
+export const EARLY_PROBE_MS = 1_000
+export const EARLY_PROBE_JITTER_MS = 250
+export const EARLY_PROBE_PATH = '/api/ping'
+/** The fast probe runs only for the first minute after a loss or a wake. */
+export const EARLY_PROBE_WINDOW_MS = 60_000
 
 /**
  * Backoff with jitter: doubles from 1 s per attempt and never rises above 30 s.
@@ -396,10 +406,18 @@ export function createRemoteTransport(options: RemoteTransportOptions = {}): Rem
   let eventHandler: ((event: DaemonEvent) => void) | null = null
   let attempt = 0
   let reconnectTimer: unknown = null
+  let probeTimer: unknown = null
   let healthyTimer: unknown = null
   let openedAt = 0
   let paused = false
   let unsubscribed = true
+  /** When the current outage began; null while connected or after a wake. */
+  let lostAt: number | null = null
+
+  /** Whether the fast probe window (first 60 s after loss or wake) is still open. */
+  function probeWindowOpen(): boolean {
+    return lostAt !== null && now() - lostAt < EARLY_PROBE_WINDOW_MS
+  }
 
   function setStatus(next: RemoteConnectionStatus): void {
     connection = next
@@ -411,6 +429,57 @@ export function createRemoteTransport(options: RemoteTransportOptions = {}): Rem
       clearTimer(reconnectTimer)
       reconnectTimer = null
     }
+  }
+
+  function clearProbe(): void {
+    if (probeTimer !== null) {
+      clearTimer(probeTimer)
+      probeTimer = null
+    }
+  }
+
+  /** Whether an early probe may run now: waiting to reconnect, page visible, host reachable. */
+  function mayProbe(): boolean {
+    return !disposed && !isSignedOut && !paused && !unsubscribed && socket === null && visibility?.hidden !== true && isOnline()
+  }
+
+  /**
+   * One cheap probe of `/api/ping` during a backoff wait. `up` means the host
+   * answers again; `refused` means the device's sign-in is refused (keep the
+   * full backoff); `wait` means try again on the next tick.
+   */
+  async function probeHost(): Promise<'up' | 'refused' | 'wait'> {
+    try {
+      const response = await doFetch(EARLY_PROBE_PATH, { method: 'GET', credentials: 'same-origin' })
+      if (response.status === 401 || response.status === 403) return 'refused'
+      if (!response.ok) return 'wait'
+      const data = await response.json()
+      const body = data && typeof data === 'object' ? (data as { app?: unknown }) : null
+      return body?.app === 'retinue' ? 'up' : 'wait'
+    } catch {
+      return 'wait'
+    }
+  }
+
+  function scheduleProbe(): void {
+    clearProbe()
+    if (!mayProbe() || !probeWindowOpen()) return
+    const jitter = Math.floor(Math.min(1, Math.max(0, random())) * EARLY_PROBE_JITTER_MS)
+    probeTimer = setTimer(() => {
+      probeTimer = null
+      if (!mayProbe() || !probeWindowOpen()) return
+      void probeHost().then((answer) => {
+        if (!mayProbe() || !probeWindowOpen()) return
+        if (answer === 'up') {
+          clearReconnect()
+          clearProbe()
+          openSocket()
+        } else if (answer === 'wait') {
+          scheduleProbe()
+        }
+        // `refused` keeps the backoff for the rest of this wait.
+      })
+    }, EARLY_PROBE_MS + jitter)
   }
 
   function clearHealthy(): void {
@@ -430,6 +499,7 @@ export function createRemoteTransport(options: RemoteTransportOptions = {}): Rem
 
   function openSocket(): void {
     if (disposed || isSignedOut || paused || socket) return
+    clearProbe()
     setStatus(connection === 'online' ? 'online' : attempt === 0 ? 'connecting' : 'reconnecting')
     let next: RemoteSocket
     try {
@@ -442,6 +512,7 @@ export function createRemoteTransport(options: RemoteTransportOptions = {}): Rem
     next.onopen = () => {
       if (socket !== next) return
       openedAt = now()
+      lostAt = null
       setStatus('online')
       clearHealthy()
       healthyTimer = setTimer(() => {
@@ -468,6 +539,7 @@ export function createRemoteTransport(options: RemoteTransportOptions = {}): Rem
 
   function stopSocket(): void {
     clearReconnect()
+    clearProbe()
     silence.stop()
     clearHealthy()
     const current = socket
@@ -496,13 +568,18 @@ export function createRemoteTransport(options: RemoteTransportOptions = {}): Rem
       return
     }
     setStatus('reconnecting')
+    // The first loss (or wake) starts the fast-probe window; later failed
+    // attempts keep that original time, so a long outage backs off normally.
+    if (lostAt === null) lostAt = now()
     const delay = backoffDelay(attempt, random)
     attempt += 1
     clearReconnect()
     reconnectTimer = setTimer(() => {
       reconnectTimer = null
+      clearProbe()
       openSocket()
     }, delay)
+    scheduleProbe()
   }
 
   function handleMessage(raw: unknown): void {
@@ -543,6 +620,8 @@ export function createRemoteTransport(options: RemoteTransportOptions = {}): Rem
       return
     }
     paused = false
+    // Coming back to the page is a wake: the fast-probe window starts again.
+    lostAt = null
     clearReconnect()
     openSocket()
   }
@@ -550,6 +629,7 @@ export function createRemoteTransport(options: RemoteTransportOptions = {}): Rem
   function onOnline(): void {
     if (disposed || isSignedOut) return
     paused = false
+    lostAt = null
     clearReconnect()
     openSocket()
   }

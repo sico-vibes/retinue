@@ -137,6 +137,9 @@
 .cli-updates-note { padding-left: 23px; color: var(--text-3); font-size: var(--fs-2xs); line-height: 1.4; }
 .cli-updates-note.is-failed { color: var(--status-danger-text); }
 /* The installer's own latest line while it runs: one line, cut with an ellipsis; the full line is the tooltip. */
+.cli-updates-live { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.cli-updates-live .cli-updates-line { flex: 0 1 auto; }
+.cli-updates-live .progress-pulse { flex: 0 0 auto; white-space: nowrap; }
 .cli-updates-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono, ui-monospace, monospace); }
 
 .cli-updates-finish-line { margin: 0; color: var(--text-2); line-height: 1.45; }

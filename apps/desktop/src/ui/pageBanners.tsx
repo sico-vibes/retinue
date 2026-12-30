@@ -4,7 +4,6 @@
 // introduction, so the intro line right under it is hidden (flairBanner.css) and nothing is said twice, except where the
 // intro holds something the banner cannot (the secret store this system uses, which Retinue Web this is): those keep it.
 // Appearance draws its own.
-import type { ComponentType } from 'react'
 import type { FlairArtName } from './flairArt'
 import type { BannerTone } from './kits/designme/banner/Banner'
 
@@ -43,14 +42,13 @@ export function hasSettingsHero(page: string, themeActive: boolean) { return the
 /**
  * The header of a settings page under an installed theme (owner, 14 December 2026): no longer a card with a drawing but
  * part of the page. It starts at the top of the sheet, behind the close button, in a grey that fades into the page; the
- * page's own icon sits large and faint on the right, as on an employee card; the small eyebrow is gone, and the page
- * title above it is kept for screen readers only (settings.css, .has-hero).
+ * small eyebrow is gone, and the banner's title is kept for screen readers only (settings.css, .has-hero). The page's icon
+ * stands beside the page's name (owner, 29 December 2026), not large and faint on the right.
  */
-export function SettingsPageBanner({ page, icon: Icon, themeActive }: { page: string; icon?: ComponentType<{ size?: number; strokeWidth?: number; 'aria-hidden'?: boolean }>; themeActive: boolean }) {
+export function SettingsPageBanner({ page, themeActive }: { page: string; themeActive: boolean }) {
   const banner = PAGE_BANNERS[page]
   if (!banner || !themeActive) return null
   return <section className={`settings-hero${banner.keepIntro ? ' keeps-intro' : ''}`} data-flair={`settings-${page.toLowerCase()}`} data-tone={banner.tone} aria-labelledby={`settings-hero-${page}`}>
-    {Icon && <span className="settings-hero-mark" aria-hidden="true"><Icon size={176} strokeWidth={1.1} aria-hidden /></span>}
     <h3 id={`settings-hero-${page}`}>{banner.title}</h3>
     <p>{banner.description}</p>
   </section>

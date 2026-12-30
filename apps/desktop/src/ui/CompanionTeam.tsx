@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react'
 import { ArrowUpRight, Check, ClipboardList, Pin, PinOff, X, ArrowLeftRight } from 'lucide-react'
 import { GeneratedImage, generatedImageMeta } from './GeneratedImage'
 import { outsideSender } from './messageOrigin'
+import { isAutoContinue } from './noticeGroups'
 import type { Agent, ChatMessage, PermissionRequest, Project, Runtime, Session } from '../types'
 import { BlobCanvas } from '../blob/BlobCanvas'
 import { agentLook } from '../blob/look'
@@ -236,7 +237,7 @@ export function CompanionChatItem({ message, agents, onOpenSide, onOpenAgent, on
     const from = agents.find((agent) => agent.id === meta.fromAgentId)
     return <div className="chat-row peer-message"><div className="companion-peer-author">{from && <Face agent={from} size={14} />}<b style={from ? { color: agentColorHex(from.color) } : undefined}>{meta.fromName ?? from?.name ?? 'Teammate'}</b></div><div className="reply message-bubble"><SafeMarkdown text={text} onOpenLink={(url) => void openSafeLink(url)} /></div></div>
   }
-  if ((role === 'notice' || role === 'user') && meta?.kind === 'auto_retry') {
+  if ((role === 'notice' && meta?.kind === 'auto_retry') || (role === 'user' && isAutoContinue(meta?.kind))) {
     return <div className="companion-context-divider" role="status"><span>{role === 'user' ? 'Continuing automatically' : plain(text)}</span></div>
   }
   if (role === 'user' && meta?.kind === 'empty_turn_continuation') {

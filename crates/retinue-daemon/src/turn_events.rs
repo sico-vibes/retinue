@@ -91,6 +91,9 @@ pub(crate) async fn finish_turn_failed(
     // Before `update_turn_outcome` closes the turn's open rows: the steps that
     // were still running are the background work this failure left behind.
     let background = crate::background_work::capture(st, sid, turn_id);
+    // The failed turn is over: fold what it streamed into the message rows once
+    // (readers already assemble the pieces, so this is the cleanup, not a fix).
+    let _ = st.db.fold_message_pieces(sid);
     // 12 December 2026: a start-up step that timed out is named in the turn
     // error, the daemon log and the MCP answer. `step` is a protocol method,
     // never provider text or user content.
@@ -131,13 +134,19 @@ pub(crate) async fn finish_turn_failed(
             let _ = st.db.watchdog_interrupted(sid);
             retry::note_failure(st, sid, turn_id, failure_class, "");
         }
+        // An offline failure gets the existing transient retry queue; its
+        // problem code still comes from the offline evidence itself.
+        crate::network::note_offline_failure(st, sid, turn_id, failure_class, detail.as_deref()).await;
         retry::after_failed_turn(st, sid, Some(turn_id)).await;
     }
-    let recovering = st.db.turn_data(turn_id).unwrap_or(Value::Null)["recoveryHandled"] == true;
-    let delivery = st.db.turn_data(turn_id).unwrap_or(Value::Null)["delivery"].clone();
+    let data = st.db.turn_data(turn_id).unwrap_or(Value::Null);
+    let recovering = data["recoveryHandled"] == true;
+    let delivery = data["delivery"].clone();
     let state = st.db.session_state(sid).ok().flatten().unwrap_or_else(|| session_state.to_owned());
+    let provider = st.db.session_brief(sid).ok().and_then(|row| row["provider"].as_str().map(str::to_owned)).unwrap_or_default();
+    let problem = crate::problem::problem_json(failure_class, detail.as_deref(), &provider, data.get("retryDecision").filter(|value| !value.is_null()), delivery.as_str());
     if let Ok(summary) = st.db.session_event_summary(sid) { st.emit("session.changed", summary).await; }
-    st.emit("turn.error", json!({"sessionId":sid,"turnId":turn_id,"message":public_message,"failureClass":failure_class,"step":step,"detail":detail,"state":state,"recoveryHandled":recovering,"delivery":delivery})).await;
+    st.emit("turn.error", json!({"sessionId":sid,"turnId":turn_id,"message":public_message,"failureClass":failure_class,"step":step,"detail":detail,"state":state,"recoveryHandled":recovering,"delivery":delivery,"problem":problem})).await;
 }
 
 /// The files of the step a Codex file-change request belongs to: the request itself names
@@ -279,11 +288,12 @@ pub(crate) async fn forward_events(
     forward_events_with_timeouts(st, sid, provider, runtime_id, rx, start, TURN_SILENCE_LIMIT).await;
 }
 
-/// Writes the buffered assistant text as one row append and one `message.delta`
-/// (21 November 2026). The payload is the same shape a per-token delta had, with
-/// the concatenated text, so the window's append applies it unchanged and a
-/// replay rebuilds the same transcript. One `push_event` is one commit, which is
-/// the point: a flush is one commit pair instead of one per token.
+/// Writes the buffered assistant text as one small append-only piece and one
+/// `message.delta` (21 November 2026; append-only pieces since 30 December 2026).
+/// The payload is the same shape a per-token delta had, so the window's append
+/// applies it unchanged and a replay rebuilds the same transcript. One
+/// `push_event` is one commit, which is the point: a flush is one commit pair
+/// instead of one per token, and it no longer rewrites the whole message row.
 pub(crate) async fn flush_delta_buffer(st: &AppState, sid: &str, buffer: &mut Option<coalesce::DeltaBuffer>) {
     let Some(pending) = buffer.as_mut() else { return };
     let text = pending.take();
@@ -295,12 +305,12 @@ pub(crate) async fn flush_delta_buffer(st: &AppState, sid: &str, buffer: &mut Op
     let turn_id = if turn.is_empty() { Value::Null } else { Value::String(turn.clone()) };
     let payload = match role {
         coalesce::DeltaRole::Assistant => {
-            let m = st.db.append_message_delta_block(sid, &turn, &text, new_block).unwrap_or(Value::Null);
+            let m = st.db.append_message_piece_block(sid, &turn, &text, new_block).unwrap_or(Value::Null);
             json!({"sessionId":sid,"turnId":turn_id,"id":m["id"],"messageId":m["id"],"sequence":m["sequence"],"createdAt":m["createdAt"],"role":"assistant","delta":text})
         }
         // The same payload a per-chunk reasoning delta had (10 December 2026).
         coalesce::DeltaRole::Thinking => {
-            let m = st.db.append_typed_message_delta(sid, &turn, "thinking", &text).unwrap_or(Value::Null);
+            let m = st.db.append_typed_message_piece(sid, &turn, "thinking", &text).unwrap_or(Value::Null);
             json!({"sessionId":sid,"turnId":turn_id,"id":m["id"],"messageId":m["id"],"sequence":m["sequence"],"role":"thinking","delta":text})
         }
     };
@@ -1062,6 +1072,7 @@ async fn listen<F>(
                 ("usage.updated", json!({"id":usage["id"],"runtimeId":runtime_id,"sessionId":sid,"turnId":turn_id,"provider":provider,"model":model,"timestamp":timestamp,"inputTokens":report.input_tokens,"outputTokens":report.output_tokens,"cacheReadTokens":report.cache_read_tokens,"cacheWriteTokens":report.cache_write_tokens,"reasoningTokens":report.reasoning_tokens,"source":"stream","usageStatus":report.usage_status,"contextUsed":report.context_used,"contextSize":report.context_size}))
             }
             AgentEvent::TurnCompleted => {
+                let _ = st.db.fold_message_pieces(&sid);
                 let _ = st.db.watchdog_reset(&sid);
                 if let Some(t) = turn.as_deref() { st.denied_turns.lock().await.remove(t); }
                 // Capture before the turn row closes its open tool rows.
@@ -1108,6 +1119,7 @@ async fn listen<F>(
                 )
             }
             AgentEvent::TurnCancelled => {
+                let _ = st.db.fold_message_pieces(&sid);
                 if let Some(t) = turn.as_deref() { st.denied_turns.lock().await.remove(t); }
                 if let Some(t) = turn.as_deref() {
                     let _ = st.db.update_turn_outcome(t, "cancelled", Some("cancelled"));
@@ -1127,6 +1139,7 @@ async fn listen<F>(
                 )
             }
             AgentEvent::ContextExhausted => {
+                let _ = st.db.fold_message_pieces(&sid);
                 let _ = st.db.set_session_context_spent(&sid);
                 expire_native_cards(&st, &sid).await;
                 if let Some(t) = turn.as_deref() {
@@ -1140,6 +1153,14 @@ async fn listen<F>(
                 if let Ok(summary) = st.db.session_event_summary(&sid) {
                     st.emit("session.changed", summary).await;
                 }
+                let turn_data = turn.as_deref().and_then(|id| st.db.turn_data(id).ok()).unwrap_or(Value::Null);
+                let problem = crate::problem::problem_json(
+                    "context",
+                    None,
+                    &provider,
+                    turn_data.get("retryDecision").filter(|value| !value.is_null()),
+                    turn_data["delivery"].as_str(),
+                );
                 (
                     "turn.error",
                     json!({
@@ -1147,7 +1168,8 @@ async fn listen<F>(
                         "turnId": turn,
                         "message": "Context window is full. Start a new conversation.",
                         "failureClass": "context",
-                        "canRetireSession": true
+                        "canRetireSession": true,
+                        "problem": problem
                     }),
                 )
             }
@@ -1159,9 +1181,18 @@ async fn listen<F>(
                 continue;
             }
             AgentEvent::BackgroundTasksChanged => { crate::background_work::refresh(&st, &sid).await; continue; }
-            AgentEvent::Notice { text } => {
-                // Codex repeats a warning with every turn; once is enough.
-                if notices.insert(text.clone()) { crate::team::note_above_turn_text(&st, &sid, &text, json!({"kind":"provider_notice"})).await; }
+            AgentEvent::Notice { text, kind } => {
+                if kind == retinue_agent_core::NoticeKind::Config {
+                    // The agent's own configuration warning: kept on the runtime
+                    // row, never written into the conversation's transcript.
+                    crate::problem::record_runtime_notice(&st, &runtime_id, &text).await;
+                } else if notices.insert(text.clone()) {
+                    // A conversation notice is posted once per conversation, also
+                    // across restarts: the stored notice is the durable record.
+                    if !st.db.session_has_provider_notice(&sid, &text).unwrap_or(false) {
+                        crate::team::note_above_turn_text(&st, &sid, &text, json!({"kind":"provider_notice","noticeKind":"conversation"})).await;
+                    }
+                }
                 continue;
             }
             AgentEvent::OwnTurnStarted { turn_id } => {
@@ -1229,12 +1260,17 @@ async fn listen<F>(
                 // offer a sign-in path instead of a generic provider error.
                 let refused = !denied && !sign_in && retinue_agent_core::recovery::history_refused(&provider_message);
                 if refused { let _ = st.db.set_session_context_spent(&sid); }
-                let failure_class = if sign_in { "unauthenticated" } else if refused { "history_refused" } else { preliminary_class };
-                let message = if sign_in { "The coding agent's sign-in expired." } else { failure_public_message(failure_class) };
+                let preliminary = if sign_in { "unauthenticated" } else if refused { "history_refused" } else { preliminary_class };
                 if sign_in { mark_runtime_sign_in_failed(&st, &runtime_id).await; }
                 if sign_in { demote_provider_context_after_sign_in_failure(&st, &sid, true); }
                 if let Some(t) = turn.as_deref() {
-                    retry::note_failure(&st,&sid,t,failure_class,&provider_message);
+                    retry::note_failure(&st,&sid,t,preliminary,&provider_message);
+                    // A provider limit reported as an error takes the usage-limit
+                    // class once its hint is recorded: the window shows one limit
+                    // notice instead of a failure row beside it, and the resume
+                    // is scheduled from that limit (30 December 2026).
+                    let failure_class = retry::failure_class_for(&st, t, preliminary);
+                    let message = if sign_in { "The coding agent's sign-in expired." } else { failure_public_message(failure_class) };
                     finish_turn_failed(&st,&sid,t,failure_class,message,detail.clone(),"error").await;
                     after_provider_failure(&st,&sid,t,detail.or_else(|| Some(message.to_owned())));
                 } else {
@@ -1244,13 +1280,16 @@ async fn listen<F>(
                     // success or cancellation keeps its state (and is not shown
                     // as Failed); a session still in flight does fail, exactly as
                     // it did before recovery existed.
+                    let _ = st.db.fold_message_pieces(&sid);
                     let state = st.db.session_state(&sid).ok().flatten().unwrap_or_default();
                     let in_flight = matches!(state.as_str(), "starting" | "working" | "waiting_permission" | "cancelling");
                     if in_flight { let _ = st.db.update_session_state(&sid, "error"); }
                     st.active_turns.lock().await.remove(&sid);
                     if let Ok(summary) = st.db.session_event_summary(&sid) { st.emit("session.changed", summary).await; }
                     let reported_state = if in_flight { "error".to_owned() } else { state };
-                    st.emit("turn.error", json!({"sessionId":sid,"turnId":turn,"message":message,"failureClass":failure_class,"detail":detail,"state":reported_state})).await;
+                    let message = if sign_in { "The coding agent's sign-in expired." } else { failure_public_message(preliminary) };
+                    let problem = crate::problem::problem_json(preliminary, detail.as_deref(), &provider, None, None);
+                    st.emit("turn.error", json!({"sessionId":sid,"turnId":turn,"message":message,"failureClass":preliminary,"detail":detail,"state":reported_state,"problem":problem})).await;
                 }
                 continue;
             }
@@ -1493,8 +1532,8 @@ mod permission_and_watchdog_tests {
         tx.send(AgentEvent::TurnCompleted).await.unwrap();
         observed_event(&mut observed, "turn.completed", "s-own").await;
         tx.send(AgentEvent::OwnTurnStarted { turn_id: "turn-own".into() }).await.unwrap();
-        tx.send(AgentEvent::Notice { text: "Long threads can be less accurate.".into() }).await.unwrap();
-        tx.send(AgentEvent::Notice { text: "Long threads can be less accurate.".into() }).await.unwrap();
+        tx.send(AgentEvent::Notice { text: "Long threads can be less accurate.".into(), kind: retinue_agent_core::NoticeKind::Conversation }).await.unwrap();
+        tx.send(AgentEvent::Notice { text: "Long threads can be less accurate.".into(), kind: retinue_agent_core::NoticeKind::Conversation }).await.unwrap();
         tx.send(AgentEvent::ToolStarted { tool_call_id: "own-tool".into(), kind: "Bash".into(), title: "Ran the tests".into(), raw: json!({}), parent_tool_call_id: None }).await.unwrap();
         observed_event(&mut observed, "tool.changed", "s-own").await;
         assert_eq!(st.active_turns.lock().await.get("s-own").map(String::as_str), Some("turn-own"));

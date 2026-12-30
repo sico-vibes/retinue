@@ -40,8 +40,10 @@ fn main() {
         eprintln!("reading config.toml\ninvalid value for `model`\n{{\"level\":\"info\"}}");
         std::process::exit(1);
     }
-    let crash_enabled = matches!(mode.as_str(), "crash" | "crash-reject" | "crash-mixed")
+    let crash_enabled = matches!(mode.as_str(), "crash" | "crash-reject" | "crash-mixed" | "archived")
         && pidfile.as_ref().is_some_and(|path| !std::path::Path::new(path).exists());
+    let archived_mode = matches!(mode.as_str(), "archived" | "archived-still" | "unarchive-refused");
+    let mut archived = archived_mode;
     if let Some(path) = pidfile.as_ref() {
         std::fs::write(path, std::process::id().to_string()).unwrap();
     }
@@ -112,6 +114,21 @@ fn main() {
             );
             continue;
         }
+        if method == "thread/resume" && archived {
+            let thread_id = v["params"]["threadId"].as_str().unwrap_or("thread-1");
+            out_line!(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32600,"message":format!("session {thread_id} is archived. Run `codex unarchive {thread_id}` to unarchive it first.")}}));
+            continue;
+        }
+        if method == "thread/unarchive" && archived_mode {
+            let thread_id = v["params"]["threadId"].as_str().unwrap_or("").to_owned();
+            if mode == "unarchive-refused" {
+                out_line!(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"unarchive refused"}}));
+            } else {
+                if mode == "archived" { archived = false; }
+                out_line!(json!({"jsonrpc":"2.0","id":id,"result":{"threadId":thread_id}}));
+            }
+            continue;
+        }
         if method == "thread/resume" && (mode.starts_with("resume-") || (mode == "crash-reject" && !crash_enabled)) {
             let message = if mode == "resume-reject" || mode == "crash-reject" {
                 "thread not found"
@@ -144,7 +161,18 @@ fn main() {
             continue;
         }
         let (result, notes) = match method {
-            "initialize" => (json!({"serverInfo":{"name":"fake","version":"1"}}), vec![]),
+            "initialize" => (
+                json!({"serverInfo":{"name":"fake","version":"1"}}),
+                if mode == "startup-warnings" {
+                    vec![
+                        json!({"jsonrpc":"2.0","method":"configWarning","params":{"summary":"features.rmcp_client is ignored","path":"C:\\Users\\someone\\.codex\\config.toml"}}),
+                        json!({"jsonrpc":"2.0","method":"warning","params":{"message":"`[features].multi_agent` is deprecated"}}),
+                        json!({"jsonrpc":"2.0","method":"deprecationNotice","params":{"summary":"Under-development features enabled"}}),
+                    ]
+                } else {
+                    vec![]
+                },
+            ),
             "thread/list" => (json!({"data":[],"nextCursor":null}), vec![]),
             // The provider's own record of a conversation. A delivery that was
             // never acknowledged is resolved by reading it, not by guessing:
@@ -371,8 +399,8 @@ fn main() {
                 std::thread::sleep(std::time::Duration::from_millis(delay));
                 for note in delayed { out_line!(note); }
             });
-        } else if method == "turn/start" && matches!(mode.as_str(), "crash" | "crash-reject" | "crash-mixed") && crash_enabled
-            && (mode != "crash-mixed" || v["params"]["input"][0]["text"] == "crash")
+        } else if method == "turn/start" && matches!(mode.as_str(), "crash" | "crash-reject" | "crash-mixed" | "archived") && crash_enabled
+            && (mode != "crash-mixed" && mode != "archived" || v["params"]["input"][0]["text"] == "crash")
         {
             for note in notes.into_iter().filter(|note| note["method"] == "turn/started") { out_line!(note); }
         } else {

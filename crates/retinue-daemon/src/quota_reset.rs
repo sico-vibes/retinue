@@ -263,11 +263,7 @@ async fn answer(st: &AppState, approval_id: &str, decision: &str) -> Result<Valu
     tokio::spawn(async move {
         crate::quota_poll::refresh_provider_quota(&state, &provider, QUOTA_REQUEST_TIMEOUT).await;
         if spent && window_open_since(&state, &provider, &account_id, asked_at) {
-            crate::spent_accounts::forget(&state, &provider, &account_id);
-            let now = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-            if let Err(error) = state.db.watchdog_window_opened(&provider, &account_id, &now) {
-                tracing::warn!("The conversations waiting for {provider} usage could not be released: {error}");
-            }
+            crate::quota_poll::release_account_waiters(&state, &provider, &account_id).await;
         }
     });
     Ok(json!({

@@ -13,6 +13,7 @@ import { formatElapsed } from './CompanionPanels'
 import type { DoingKind } from './doingNow'
 import { useThinkingLoaderPool, useThinkingLoaders } from './thinkingPrefs'
 import { thinkingLoaderFor, useIndicatorClock, type TurnActivity } from './turnIndicators'
+import type { LiveStep } from './TurnPlan'
 import { ThinkingLoader } from './kits/amicro/thinking-loaders/ThinkingLoaders'
 import './workingMark.css'
 
@@ -43,8 +44,9 @@ function Elapsed({ since }: { since: string }) {
 }
 
 /** `since` is when the turn started; without it there is no time to show. `who` puts a name in front, and `still` leaves
- *  the mark out: several people at work share one mark, the first one's. */
-export function WorkingMark({ label, kind = null, since = null, turnId = null, activity = null, who = null, still = false }: { label: string; kind?: DoingKind | null; since?: string | null; turnId?: string | null; activity?: TurnActivity | null; who?: string | null; still?: boolean }) {
+ *  the mark out: several people at work share one mark, the first one's. `step` is the task list's current step (owner,
+ *  29 December 2026: one line, not two): it leads, what is running follows quieter, then the count. */
+export function WorkingMark({ label, kind = null, since = null, turnId = null, activity = null, who = null, still = false, step = null }: { step?: LiveStep | null; label: string; kind?: DoingKind | null; since?: string | null; turnId?: string | null; activity?: TurnActivity | null; who?: string | null; still?: boolean }) {
   const style = useThemeStyle()
   const mode = useThinkingLoaders()
   useThinkingLoaderPool()
@@ -52,11 +54,18 @@ export function WorkingMark({ label, kind = null, since = null, turnId = null, a
   const loader = still ? null : thinkingLoaderFor(mode, line.kind ?? activity ?? 'working', turnId)
   // The verb leads and its target follows, quieter; the loader keeps the whole line for a screen reader.
   const cut = line.kind && line.kind !== 'tool' ? line.label.indexOf(' ') : -1
+  // Beside a step, "Ada is working" and a repeat of the step's own words say nothing.
+  const doing = step?.text && !(line.kind === null && line.label.endsWith(' is working')) && line.label.toLowerCase() !== step.text.toLowerCase() ? line.label : null
+  const spoken = step?.text ? (doing ? `${step.text}: ${doing}` : step.text) : line.label
   return <span className={`working-step${line.kind ? ' is-doing' : ''}${loader ? ' has-loader' : ''}`} data-kind={line.kind ?? undefined}>
     {loader && <ThinkingLoader key={loader} id={loader} className="working-loader is-swapping" />}
-    {!still && <LatticeLoader className="working-mark" label={who ? `${who} ${line.label}` : line.label} pattern="arrow" grid={3} shape={style === 'stone' ? 'round' : 'square'} cellSize={4} gap={1.5} fontSize={13} showTimer={false} elapsed={0} />}
+    {!still && <LatticeLoader className="working-mark" label={who ? `${who} ${line.label}` : spoken} pattern="arrow" grid={3} shape={style === 'stone' ? 'round' : 'square'} cellSize={4} gap={1.5} fontSize={13} showTimer={false} elapsed={0} />}
     {who && <b className="working-who" aria-hidden={!still}>{who}</b>}
-    <span key={line.label} className="working-words" aria-hidden={!still}>{who ? line.label : cut > 0 ? <><b>{line.label.slice(0, cut)}</b> {line.label.slice(cut + 1)}</> : <b>{line.label}</b>}</span>
+    {step?.text ? <>
+      <span className="working-words working-plan-step" aria-hidden="true" title={step.text}><b>{step.text}</b></span>
+      {doing && <span key={doing} className="working-words working-detail" aria-hidden="true" title={doing}>{doing}</span>}
+    </> : <span key={line.label} className="working-words" aria-hidden={!still}>{who ? line.label : cut > 0 ? <><b>{line.label.slice(0, cut)}</b> {line.label.slice(cut + 1)}</> : <b>{line.label}</b>}</span>}
+    {step && <span className="working-count" aria-label={`${step.done} of ${step.total} steps done`}>{step.done} of {step.total}</span>}
     {since && <Elapsed since={since} />}
   </span>
 }

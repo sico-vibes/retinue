@@ -132,7 +132,10 @@ const baseRuntimes: Runtime[] = ([
   ...(flags().has('signin-agents') ? [{ id: 'runtime-antigravity', provider: 'antigravity', status: 'online', protocolFamily: 'acp', version: '1.5.22', authState: 'signed_out' }, { id: 'runtime-grok', provider: 'grok', status: 'online', protocolFamily: 'acp', version: '2.0.3', authState: 'signed_out' }] as Runtime[] : []),
   // `?providers-off`: both optional coding agents switched off in Providers (3 December 2026).
   ...(flags().has('providers-off') ? [{ id: 'runtime-antigravity', provider: 'antigravity', status: 'online', protocolFamily: 'acp', version: '1.5.14', authState: 'authenticated' }, { id: 'runtime-grok', provider: 'grok', status: 'online', protocolFamily: 'acp', version: '0.4.0' }] as Runtime[] : []),
-] as Runtime[]).map(signedOutCli)
+] as Runtime[]).map(signedOutCli).map((runtime) => flags().has('agent-notes') && runtime.provider === 'codex' ? { ...runtime, notices: [
+  { code: 'config', text: '`tools.web_search` in config.toml is deprecated. Use `web_search` instead.', firstSeenAt: '2026-12-20T09:00:00.000Z', lastSeenAt: new Date().toISOString() },
+  { code: 'config', text: 'Under-development features are turned on: child_agents_md. They may change without notice.', firstSeenAt: '2026-12-28T09:00:00.000Z', lastSeenAt: '2026-12-28T09:00:00.000Z' },
+] } : runtime)
 
 // All catalog/session values below are preview-only visual fixtures. They do
 // not represent installed models, provider capabilities, or user conversations.
@@ -305,7 +308,7 @@ let sessions: Session[] = [
   },
   // `?preset=usage-limit`: Claude reached its usage limit, so the conversation offers a handoff (wave 13).
   { id: 'session-claude', runtimeId: 'runtime-claude', agentId: 'agent-claude', title: 'Landing page copy', projectPath: 'C:/work/site', state: fixturePreset() === 'usage-limit' ? 'limited' : 'completed', ...(fixturePreset() === 'usage-limit' ? { provider: 'claude', limitedUntil: new Date(Date.now() + 2 * 3_600_000).toISOString() } : {}), model: 'claude-opus', updatedAt: minutesAgo(41), messages: [{ id: 'c1', role: 'assistant', content: 'Updated the hero copy and the pricing table.', createdAt: minutesAgo(41) },
-    ...(fixturePreset() === 'usage-limit' ? [{ id: 'c-limit', role: 'notice', content: "Limited until 14:00. I'll pick up when the window opens.", createdAt: minutesAgo(40), meta: { kind: 'usage_limit' } }] : [])] },
+    ...(fixturePreset() === 'usage-limit' ? [{ id: 'c-limit', role: 'notice', content: 'The usage limit was reached.', createdAt: minutesAgo(40), meta: { kind: 'usage_limit' } }] : [])] },
   { id: 'session-opencode', runtimeId: 'runtime-opencode', agentId: 'agent-opencode', title: 'Refactor auth', projectPath: 'C:/work/api', state: 'idle', updatedAt: minutesAgo(60 * 26), messages: [], origin: { kind: 'mcp', client: 'claude-code' } },
   { id: 'session-legacy', runtimeId: 'runtime-codex', agentId: null, title: 'Untied notes', projectPath: 'C:/work/notes', state: 'idle', updatedAt: minutesAgo(90), messages: [] },
   { id: 'session-claude-2', runtimeId: 'runtime-claude', agentId: 'agent-claude', title: 'Hero follow-up', projectPath: 'c:\\work\\site\\', state: 'idle', updatedAt: minutesAgo(20), modelLock: flags().get('preset') === 'claude-context' ? { model:'claude-sonnet-5-5', thinking:'high' } : undefined, contextUsed: flags().get('preset') === 'claude-context' ? 17_340 : null, contextSize: flags().get('preset') === 'claude-context' ? 1_000_000 : null, contextModel: flags().get('preset') === 'claude-context' ? 'claude-sonnet-5-5' : null, contextEstimated: flags().get('preset') === 'claude-context', messages: [] },
@@ -648,6 +651,8 @@ function fixtureQuotas() {
   const signedOut = flags().has('quota-signed-out')
   const unavailable = flags().has('quota-unavailable')
   const stale = flags().has('quota-stale')
+  // A kept last reading shows its age (the failed check is newer than the numbers).
+  const codexFetchedAt = stale ? minutesAgo(12) : fetchedAt
   const claudeCredits = {
     availableCount: Math.max(0, 2 - fixtureResetSpent),
     nextCreditId: fixtureResetSpent < 2 ? 'preview-credit-session' : null,
@@ -669,7 +674,7 @@ function fixtureQuotas() {
     ], limits: [], resetCredits: { availableCount: 1, nextCreditId: 'preview-credit-work', nextExpiresAt: null, options: [
       { creditId: 'preview-credit-work', kind: 'weekly', label: 'Weekly reset', description: 'Refills your weekly limit.', availableCount: 1, expiresAt: null },
     ] } } },
-    { provider: 'codex', accountId: '', runtimeId: 'runtime-codex', fetchedAt, lastAttemptAt: fetchedAt, failureCount: stale ? 1 : 0, lastError: readOff ? 'read_off' : stale ? 'timeout' : null, snapshot: readOff ? null : { provider: 'codex', accountId: '', runtimeId: 'runtime-codex', fetchedAt, ordinaryUsageAllowed: true, windows: [
+    { provider: 'codex', accountId: '', runtimeId: 'runtime-codex', fetchedAt: codexFetchedAt, lastAttemptAt: fetchedAt, failureCount: stale ? 1 : 0, lastError: readOff ? 'read_off' : stale ? 'timeout' : null, snapshot: readOff ? null : { provider: 'codex', accountId: '', runtimeId: 'runtime-codex', fetchedAt: codexFetchedAt, ordinaryUsageAllowed: true, windows: [
       window('primary', 'session', 'Session', used(0), 4.98, 300),
       window('secondary', 'weekly', 'Weekly', presetUsage ? 90 : used(44), presetUsage ? 18 : 107, 10_080),
     ], limits: [], resetCredits: { availableCount: 1, nextCreditId: null, nextExpiresAt: hoursFromNow(240), options: [] } } },
@@ -825,9 +830,11 @@ function fixtureInstallPlan(provider: string) {
 function fixtureInstallJobValue(job: NonNullable<typeof fixtureInstallJob>) {
   const elapsed = Date.now() - job.startedAt
   const total = job.bytesTotal
-  const value = { jobId: job.jobId, provider: job.provider, mode: job.mode, version: job.version, bytesTotal: total, line: null as string | null, error: null as string | null }
+  const value = { jobId: job.jobId, provider: job.provider, mode: job.mode, version: job.version, bytesTotal: total, line: null as string | null, error: null as string | null, startedAt: new Date(job.startedAt).toISOString(), lastActivityAt: new Date().toISOString(), stalled: false, log: [] as string[] }
+  // An installer that went quiet: the card says for how long, and that it may be stuck.
+  if (fixturePreset() === 'agent-install-stalled') return { ...value, phase: 'installing', bytesDone: 0, line: FIXTURE_INSTALLER_LINES[0], startedAt: new Date(job.startedAt - 185_000).toISOString(), lastActivityAt: new Date(job.startedAt - 95_000).toISOString(), stalled: true, log: [...FIXTURE_INSTALLER_LINES] }
   if (job.cancelled) return { ...value, phase: 'cancelled', bytesDone: 0, error: 'The install was cancelled. Nothing was changed.' }
-  if (fixturePreset() === 'agent-install-progress') return { ...value, phase: 'downloading', bytesDone: Math.round(total * 0.41) }
+  if (fixturePreset() === 'agent-install-progress') return { ...value, phase: 'downloading', bytesDone: Math.round(total * 0.41), percent: 41, bytesPerSecond: 3_400_000 }
   // The owner's own installer goes straight to installing and shows its own latest line.
   if (job.mode === 'adopt' && elapsed < FIXTURE_INSTALLER_LINES.length * 1000) return { ...value, phase: 'installing', bytesDone: 0, line: FIXTURE_INSTALLER_LINES[Math.floor(elapsed / 1000)] }
   if (elapsed < 3000) return { ...value, phase: 'downloading', bytesDone: Math.round(total * Math.min(1, elapsed / 3000)) }
@@ -850,7 +857,7 @@ function seedFixtureAgentUpdates(mode: string | null): FixtureAgentUpdate[] {
   if (mode === 'one') return [
     { provider: 'codex', displayName: 'Codex', installedVersion: '0.130.0', latestVersion: '0.133.1', mode: 'manage', canUpdate: true, blocked: null },
   ]
-  if (mode === 'several') return [
+  if (mode === 'several' || mode === 'stuck') return [
     { provider: 'claude', displayName: 'Claude Code', installedVersion: '2.1.40', latestVersion: '2.1.52', mode: 'adopt', canUpdate: true, blocked: null },
     { provider: 'codex', displayName: 'Codex', installedVersion: '0.130.0', latestVersion: '0.133.1', mode: 'manage', canUpdate: true, blocked: null },
     { provider: 'opencode', displayName: 'OpenCode', installedVersion: '2.2.1', latestVersion: '2.2.9', mode: 'adopt', canUpdate: true, blocked: null },
@@ -893,13 +900,13 @@ function fixtureAgentUpdateList() {
 function fixtureInstallAllWalk(rows: FixtureAgentUpdate[]) {
   const mode = flags().get('agent-updates')
   fixtureInstallAllRunning = true
-  if (mode === 'updating') {
+  if (mode === 'updating' || mode === 'stuck') {
     // Hold live mid-progress so the preview can inspect per-row bars and output lines.
     window.setTimeout(() => {
       for (const row of rows) {
         const total = row.mode === 'manage' ? 62_400_000 : 0
-        if (row.mode === 'adopt') notifyFixtureDaemon('runtime.install.changed', { provider: row.provider, phase: 'installing', version: row.latestVersion, bytesDone: 0, bytesTotal: 0, line: 'Downloading · 38%' })
-        else notifyFixtureDaemon('runtime.install.changed', { provider: row.provider, phase: 'downloading', version: row.latestVersion, bytesDone: Math.round(total * 0.48), bytesTotal: total, line: null })
+        if (row.mode === 'adopt') notifyFixtureDaemon('runtime.install.changed', { provider: row.provider, phase: 'installing', version: row.latestVersion, bytesDone: 0, bytesTotal: 0, line: 'Downloading · 38%', percent: 38, startedAt: new Date(Date.now() - 185_000).toISOString(), lastActivityAt: new Date(Date.now() - (row.provider === 'opencode' ? 95_000 : 0)).toISOString(), stalled: row.provider === 'opencode' })
+        else notifyFixtureDaemon('runtime.install.changed', { provider: row.provider, phase: 'downloading', version: row.latestVersion, bytesDone: Math.round(total * 0.48), bytesTotal: total, line: null, percent: 48, bytesPerSecond: 3_400_000, startedAt: new Date(Date.now() - 9_000).toISOString(), lastActivityAt: new Date().toISOString(), stalled: false })
       }
     }, 30)
     return
@@ -1034,7 +1041,7 @@ let fixtureAbandoned = [
   // A copy whose git state could not be read: the daemon keeps it and the window says why (10 December 2026).
   { id: 'wt-4', repo: 'C:/work/korus', path: 'C:/work/korus-retinue/broken-link', branch: 'retinue/broken-link', reason: 'conversation_deleted', dirtyFiles: null, commitsAhead: null, workUnknown: true, lastActivityAt: '2026-10-26T10:00:00Z' },
 ]
-let fixtureClone: { id: string; url: string; target: string; state: string; detail: string | null; project: null } | null = null
+let fixtureClone: { id: string; url: string; target: string; state: string; detail: string | null; project: null; startedAt?: string; lastActivityAt?: string; percent?: number; bytesPerSecond?: number | null; stalled?: boolean; log?: string[] } | null = null
 
 async function fixtureRepository(sessionId: string) {
   const mode = flags().get('repo') ?? 'changes'
@@ -1337,6 +1344,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     if (flags().has('thinking')) fixtureSettings['chat.showThinking'] = true
     if (flags().has('no-usage-bar')) fixtureSettings['experimental.usageBar'] = false
     if (flags().has('settled-timer')) { fixtureSettings['settled.autoDelete.enabled'] = true; fixtureSettings['settled.autoDelete.afterHours'] = 336 }
+    if (flags().has('step-output')) fixtureSettings['storage.toolOutputDays'] = 30
     if (flags().has('logos')) fixtureSettings['experimental.runtimeLogos'] = true
     // ?project-muted mutes the Board project's notifications until turned back on (14 December 2026).
     if (flags().has('project-muted')) fixtureSettings['notifications.mutedProjects'] = { 'project-board': 'always' }
@@ -1665,12 +1673,20 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     return { removed: true, branchDeleted: params.deleteBranch === true, detail: null } as T
   }
   if (method === 'project.clone') {
-    fixtureClone = { id: 'preview-clone', url: String(params.url), target: `${params.parent}\\${params.name ?? String(params.url).split('/').pop()?.replace(/\.git$/, '')}`, state: 'running', detail: null, project: null }
+    fixtureClone = { id: 'preview-clone', url: String(params.url), target: `${params.parent}\\${params.name ?? String(params.url).split('/').pop()?.replace(/\.git$/, '')}`, state: 'running', detail: null, project: null, startedAt: new Date().toISOString(), lastActivityAt: new Date().toISOString(), percent: 12, bytesPerSecond: 5_900_000, stalled: false, log: [] }
+    // `?clone=slow` holds at 43%, `?clone=stuck` stops moving: how long it has been quiet, and that it may be stuck.
+    if (flags().get('clone') === 'slow') { fixtureClone = { ...fixtureClone, percent: 43 }; return { job: fixtureClone } as T }
+    if (flags().get('clone') === 'stuck') { fixtureClone = { ...fixtureClone, percent: 43, startedAt: new Date(Date.now() - 185_000).toISOString(), lastActivityAt: new Date(Date.now() - 95_000).toISOString(), bytesPerSecond: null, stalled: true }; return { job: fixtureClone } as T }
     window.setTimeout(() => { if (fixtureClone?.state === 'running') fixtureClone = { ...fixtureClone, state: flags().get('clone') === 'fail' ? 'failed' : 'done', detail: flags().get('clone') === 'fail' ? 'Repository not found.' : null } }, 2500)
     return { job: fixtureClone } as T
   }
   if (method === 'project.clone.list') return { jobs: fixtureClone ? [fixtureClone] : [] } as T
   if (method === 'project.clone.cancel') { if (fixtureClone) fixtureClone = { ...fixtureClone, state: 'cancelled' }; return { ok: true } as T }
+  if (method === 'storage.toolOutput.preview') {
+    const days = Number(params.days ?? 0)
+    if (!days) return { conversations: 0, rows: 0, bytes: 0, backupBytes: null } as T
+    return { conversations: days === 7 ? 96 : days === 30 ? 61 : 24, rows: 4200, bytes: days === 7 ? 1_480_000_000 : days === 30 ? 912_000_000 : 310_000_000, backupBytes: flags().has('step-output') ? 2_100_000_000 : null } as T
+  }
   if (method === 'project.discover') return { folder: params.folder, truncated: false, repos: [
     { path: `${params.folder}\\korus`, name: 'korus', branch: 'main', alreadyAdded: true },
     { path: `${params.folder}\\site`, name: 'site', branch: 'feature/rail', alreadyAdded: false },
@@ -2615,6 +2631,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
       { scope: 'commit', available: true, reason: null },
     ] } as T
   }
+  if (method === 'turn.dismiss') return { ok: true, turnId: params.turnId, dismissedAt: params.dismissed === false ? null : new Date().toISOString() } as T
   if (method === 'session.limit.resume' || method === 'session.limit.snooze') {
     // Stands in for the per-conversation resume state the daemon does not keep yet.
     const session = sessions.find((item) => item.id === params.sessionId)

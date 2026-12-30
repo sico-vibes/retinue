@@ -377,7 +377,12 @@ async fn a_managed_install_downloads_checks_and_publishes_a_receipt() {
         }
         let mut keys: Vec<String> = event.payload.as_object().unwrap().keys().cloned().collect();
         keys.sort();
-        assert_eq!(keys, ["bytesDone", "bytesTotal", "line", "phase", "provider", "version"], "{}", event.payload);
+        assert_eq!(
+            keys,
+            ["bytesDone", "bytesPerSecond", "bytesTotal", "lastActivityAt", "line", "log", "percent", "phase", "phaseStartedAt", "provider", "stalled", "startedAt", "version"],
+            "{}",
+            event.payload
+        );
         let text = event.payload.to_string();
         assert!(!text.contains("http"), "an event never names a URL: {text}");
         assert!(!text.contains(&data.display().to_string()), "an event never names a path: {text}");
@@ -1144,6 +1149,42 @@ async fn an_update_list_is_empty_until_a_check_has_run() {
 }
 
 #[tokio::test]
+async fn update_rows_share_the_running_jobs_progress_with_the_owner_only() {
+    let _lock = lock().await;
+    let (st, _rx, data) = state_with_data("updates-progress");
+    managed_copy(&data, "codex", "0.130.0", "codex.exe");
+    let binary = b"MZ the newer codex".to_vec();
+    let origin = serve_with(|origin| {
+        let mut routes = codex_release_routes(origin, "0.133.1", &binary, &sha256_hex(&binary));
+        routes[1].1 = Reply::slow(binary.clone());
+        routes
+    })
+    .await;
+    let _origin = Origin::set(&origin);
+    st.db.set_setting(&agent_install::mode_key("codex"), &json!("manage")).unwrap();
+    st.db.set_setting(&agent_install::consent_key("codex"), &json!({"sourceHost":"api.github.com","version":"0.130.0"})).unwrap();
+    let checked = agent_install::rpc(&st, "runtime.updates.check", &json!({})).await.unwrap();
+    assert_eq!(checked["updates"][0]["job"], Value::Null, "no install has run yet");
+    let plan = agent_install::plan_reply(&st, "codex").await.unwrap()["plan"].clone();
+    let started = agent_install::rpc(&st, "runtime.install", &json!({
+        "provider": "codex", "confirm": true, "version": plan["version"], "digestPrefix": plan["digestPrefix"],
+    })).await.unwrap();
+    let job_id = started["jobId"].as_str().unwrap();
+    let listed = agent_install::rpc(&st, "runtime.updates.list", &json!({})).await.unwrap();
+    let row = &listed["updates"][0];
+    assert_eq!(row["job"]["jobId"], job_id, "{listed}");
+    for key in ["startedAt", "phaseStartedAt", "lastActivityAt", "percent", "bytesPerSecond", "stalled", "log"] {
+        assert!(row["job"].get(key).is_some(), "the row's job carries {key}: {listed}");
+    }
+    // A paired device reads the same list without the installer's progress or output.
+    let remote = crate::router::dispatch_as(crate::router::DispatchOrigin::Remote, &st, "runtime.updates.list", json!({})).await.unwrap();
+    assert_eq!(remote["updates"][0]["job"], Value::Null, "a paired device never reads the installer's progress or log");
+    let finished = wait_for_job(&st, job_id).await;
+    assert_eq!(finished["phase"], "done", "{finished}");
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+#[tokio::test]
 async fn a_check_lists_only_an_installed_copy_that_is_older() {
     let _lock = lock().await;
     let (st, mut rx, data) = state_with_data("updates-list");
@@ -1166,6 +1207,7 @@ async fn a_check_lists_only_an_installed_copy_that_is_older() {
         "blocked": "needs_consent",
         "reason": null,
         "consentHost": "api.github.com",
+        "job": null,
     }]), "{answer}");
 
     // A list answers the same cached rows, and the event is the count alone.

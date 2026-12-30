@@ -8,6 +8,24 @@ Each release links to its full notes in [docs/releases/](docs/releases/). The sa
 
 Work on `main` since 0.4.0, not yet in a release.
 
+### Added
+
+- **Employees know what else is going on.** They can see and read other conversations in their projects, on this computer and on linked ones; the CEO sees them all. A read brings the messages and final answers first, not the whole work log. Settings › Chat › **Who else is working** turns the short note about it off.
+- **Failures that mend themselves:** an archived Codex session is opened again, a lost network is told apart from a real refusal, and a usage limit resumes at the reset time the coding agent gave.
+
+### Changed
+
+- **Errors are one line:** an icon, the reason in at most two lines, and icon buttons to try again, take the next step, ask the CEO or dismiss it. They replace the cards.
+- **Usage limits:** one line above the message box with the time, a running countdown and a switch that turns auto-resume off for that conversation only.
+- **Quieter conversations:** Retinue's own notes lose their grey boxes and disappear once they no longer matter. While an employee works, its task list, the running command and the time share one line with one animation; a click opens the list and the steps.
+- **Installing and updating a coding agent, and cloning a repository,** show a percentage, how long it has run, its speed and whether it may be stuck.
+- **Long replies write far less to disk** while they stream: a 200 KB reply about a fifth of before, in the same measurement.
+- **Linked computers reconnect sooner** after sleep, a network change or a VPN, and moving a conversation to another computer keeps its model.
+- **Clearer instructions for employees:** each knows its computer, the date and whether it works in a separate copy, and is told only about tools it has. A CEO whose instructions you never changed gets the corrected text.
+- **A coding agent's own configuration warnings** are listed under Settings › Coding agents, not in conversations.
+- **The document panel can be resized** by dragging its left edge or with the arrow keys, and opens wide enough to read in every look. Its outline folds away when the panel is narrow.
+- **Settings:** a page's icon stands beside its title. Settings › Chat can clear old step output, and says first how much it would free.
+
 ## [0.4.0] - 2026-12-27
 
 Full notes: [docs/releases/0.4.0.md](docs/releases/0.4.0.md).

@@ -66,6 +66,13 @@ describe('daemon event reconciliation', () => {
     expect(JSON.stringify(next.quotas)).not.toMatch(/accountId|credits|upsell/i)
   })
 
+  it('keeps a failed or read-off quota row as the row it is, snapshot null included', () => {
+    const failed = { provider: 'claude', accountId: '', runtimeId: 'rt-a', snapshot: null, fetchedAt: null, lastAttemptAt: '2026-10-05T10:00:00Z', failureCount: 2, retryAfter: null, lastError: 'read_off' }
+    const next = applyEvent(base(), event('quota.updated', 5, { provider: 'claude', quota: failed }))
+    expect(next.quotas).toEqual([failed])
+    expect(next.quotas?.[0].lastError).toBe('read_off')
+  })
+
   it('keeps the other accounts of a coding agent when one of them reports', () => {
     const row = (accountId: string | null, usedPercent: number) => ({ provider: 'claude', accountId, snapshot: { limits: [{ primary: { usedPercent } }] } })
     const next = applyEvent({ ...base(), quotas: [row(null, 10), row('work', 20)] }, event('quota.updated', 5, { provider: 'claude', quota: row('work', 55) }))

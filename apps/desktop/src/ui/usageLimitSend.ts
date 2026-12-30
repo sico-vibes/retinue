@@ -16,3 +16,8 @@ export function limitResetTime(at: string, nowMs = Date.now()): string {
   const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
   return date.toDateString() === new Date(nowMs).toDateString() ? time : `${date.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`
 }
+
+/** Older notices carry raw UTC times ("2026-12-28T20:47:36.000Z"): show them as the owner's own clock. */
+export function withLocalTimes(text: string, nowMs = Date.now()): string {
+  return text.replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)/g, (stamp) => Number.isFinite(Date.parse(stamp)) ? limitResetTime(stamp, nowMs) : stamp)
+}

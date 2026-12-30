@@ -45,6 +45,9 @@ pub(crate) fn failure_public_message(failure_class: &str) -> &'static str {
         "context" => "Context window is full. Start a new conversation.",
         "config_unsupported" => "Requested execution settings were unsupported.",
         "provider_error" => "The provider reported a turn error.",
+        // A provider limit reported as an error keeps the plain sentence the
+        // window shows instead of a generic provider failure (30 December 2026).
+        "usage_limit" => "Usage limit reached.",
         "unauthenticated" => "The coding agent's sign-in expired.",
         "history_refused" => "The provider refused this conversation's history.",
         "provider_unavailable" => "The coding agent could not start.",
@@ -134,7 +137,16 @@ fn sign_in_advice(provider: &str) -> String {
 }
 
 pub(crate) fn provider_rpc_text(raw: &str, opencode: bool) -> Option<String> {
-    retinue_adapter_acp::rpc_error_text(raw.strip_prefix("provider protocol error: ").unwrap_or(raw), opencode)
+    // `AdapterError::Rejected` wraps the provider's JSON-RPC error body in its
+    // Display text. Read the body for its message instead of showing raw JSON.
+    let body = raw
+        .strip_prefix("provider protocol error: ")
+        .or_else(|| raw.strip_prefix("provider rejected execution settings: "))
+        .or_else(|| raw.strip_prefix("unsupported capability: "))
+        .or_else(|| raw.strip_prefix("provider process unavailable: "))
+        .or_else(|| raw.strip_prefix("operation failed: "))
+        .unwrap_or(raw);
+    retinue_adapter_acp::rpc_error_text(body, opencode)
 }
 
 pub(crate) fn provider_start_error(provider: &str, error: &retinue_agent_core::AdapterError) -> String {
@@ -208,6 +220,17 @@ pub(crate) fn a_start_error_says_why_without_a_credential() {
     assert_eq!(shown("codex", "invalid value for `model`"), "provider process unavailable: Codex app-server exited: invalid value for `model`");
     assert_eq!(shown("grok", "rejected api_key= abc123 for this team"), "provider process unavailable: Codex app-server exited: rejected [hidden] [hidden] for this team");
     assert!(!shown("codex", "Authorization: Bearer abc123").contains("abc123"));
+}
+
+#[test]
+pub(crate) fn a_rejected_json_rpc_body_is_read_for_its_message_not_shown() {
+    let raw = r#"provider rejected execution settings: {"code":-32600,"message":"session 01a2 is archived. Run `codex unarchive 01a2` to unarchive it first."}"#;
+    let (detail, sign_in) = failure_detail_and_sign_in("codex", "config_unsupported", raw);
+    assert!(!sign_in);
+    assert_eq!(detail.as_deref(), Some("session 01a2 is archived. Run `codex unarchive 01a2` to unarchive it first."));
+    assert!(!detail.as_deref().unwrap().contains("\"code\""));
+    let start = provider_start_error("codex", &retinue_agent_core::AdapterError::Rejected(r#"{"code":-32600,"message":"session 01a2 is archived."}"#.into()));
+    assert_eq!(start, "session 01a2 is archived.");
 }
 
 #[test]

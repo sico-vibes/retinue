@@ -107,9 +107,6 @@
 .approval-pill.compact { height: 18px; padding: 0 6px; font-size: var(--fs-2xs); }
 .more-menu-wrap { position: relative; }
 .more-menu { top: calc(100% + 6px); right: 0; width: max-content; min-width: 210px; max-width: 320px; max-height: none; overflow-x: hidden; }
-.inline-error { margin: 10px auto 0; width: min(760px, calc(100% - 48px)); padding: 9px 12px; display: flex; align-items: center; gap: 8px; color: var(--status-danger-text); border: 0; border-radius: var(--r-3); background: var(--surface-danger); font-size: var(--fs-sm); }
-.inline-error > span { flex: 1; line-height: 1.45; }
-.inline-error button { padding: 3px; display: grid; place-items: center; color: inherit; border: 0; background: none; }
 .update-banner { margin: 10px 16px 0; padding: 8px 10px 8px 14px; display: flex; align-items: center; gap: 8px; color: var(--text-1); border: 1px solid var(--line-strong); border-radius: var(--r-3); background: var(--surface-raised); }
 .update-banner p { margin: 0; flex: 1; min-width: 0; font-size: var(--fs-sm); }
 .update-bar { position: relative; width: 64px; height: 4px; flex: 0 0 auto; overflow: hidden; border-radius: var(--r-1); background: var(--surface-disabled); }
@@ -402,7 +399,7 @@
 .conversation-frame > .message-list { flex: 1; }
 /* One left edge (A-23): everything an employee puts in the conversation starts where their words do, with the portrait in the margin. */
 .chat-column { --text-edge: 46px; }
-.chat-column :is(.plan-card, .turn-plan, .question-card, .proposal-card, .permission-card.permission-card, article.turn-error-card.turn-error-card, .change-review, .activity-summary, .activity-thought, .working-indicator) { margin-left: var(--text-edge); }
+.chat-column :is(.plan-card, .turn-plan, .question-card, .proposal-card, .permission-card.permission-card, .failure-line, .change-review, .activity-summary, .activity-thought, .working-indicator) { margin-left: var(--text-edge); }
 .chat-column :is(.plan-card, .question-card) { width: min(var(--col-text), calc(100% - var(--text-edge))); }
 .chat-column :is(.activity-steps, .message-content, .activity-summary) :is(.plan-card, .turn-plan, .activity-summary, .activity-thought) { margin-left: 0; }
 /* The outline sits 14-40px from the left edge: below about 900px the centred column moves right to clear it,
@@ -484,10 +481,8 @@
    A refusal keeps the row and its reason, with Try again and Edit beside it. */
 .message-row.user.pending .message-bubble { opacity: .72; }
 .message-pending-note { margin-top: 4px; color: var(--text-3); font-size: var(--fs-2xs); text-align: right; animation: pending-pulse 1.4s ease-in-out infinite; }
+.message-pending-note.failed { margin: 4px 0 0 auto; text-align: left; animation: none; }
 .message-pending-note.unread { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px 8px; animation: none; }
-.message-pending-note.failed { display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--danger-ink); animation: none; }
-.message-pending-note.failed span { max-width: 52ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.message-pending-note.failed .queue-link { color: var(--text-2); }
 @keyframes pending-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
 @media (prefers-reduced-motion: reduce) { .message-pending-note { animation: none; } }
 

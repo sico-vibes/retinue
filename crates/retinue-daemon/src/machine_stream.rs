@@ -21,8 +21,8 @@ use crate::machines;
 use crate::AppState;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -55,6 +55,13 @@ pub struct Timing {
     pub backoff_base: Duration,
     /// …and the ceiling, which jitter never rises above.
     pub backoff_cap: Duration,
+    /// How often a backoff wait probes the host's cheap ping (T3 PR 64147).
+    pub early_probe: Duration,
+    /// How long after a connection is lost (or the machine wakes, or its
+    /// addresses change) that fast probe is kept; after that only the normal
+    /// backoff runs (30 December 2026 review: a laptop off for a week must not
+    /// receive hundreds of thousands of attempts).
+    pub early_probe_for: Duration,
     /// How often the supervisor looks for a link it is not following.
     pub sweep_every: Duration,
 }
@@ -67,9 +74,27 @@ impl Default for Timing {
             healthy_after: Duration::from_secs(60),
             backoff_base: Duration::from_secs(1),
             backoff_cap: Duration::from_secs(5 * 60),
+            early_probe: Duration::from_secs(1),
+            early_probe_for: Duration::from_secs(60),
             sweep_every: Duration::from_secs(5),
         }
     }
+}
+
+/// One early-probe wait: about `early_probe` with small jitter (at most 250 ms,
+/// and at most a quarter of the interval so short test clocks stay quick).
+fn early_probe_wait(timing: &Timing) -> Duration {
+    let base = timing.early_probe.as_millis().max(1);
+    let ceiling = 250u64.min((base / 4).max(1) as u64);
+    let jitter = rand::random::<u64>() % (ceiling + 1);
+    Duration::from_millis((base as u64).saturating_add(jitter))
+}
+
+/// Whether the fast probe is still allowed after `elapsed` since the loss or
+/// wake. A window of 60 s means strictly less than 60 s; the attempt at the
+/// boundary and after belongs to the normal backoff only.
+fn early_probe_window_open(elapsed: Option<Duration>, window: Duration) -> bool {
+    elapsed.is_some_and(|elapsed| elapsed < window)
 }
 
 /// Where one machine's stream is. Memory only: a restart begins at sequence 0
@@ -90,6 +115,10 @@ pub struct Streams {
     wake: Notify,
     /// A follower waiting out its backoff: try again now.
     retry: Notify,
+    /// Every open socket: probe now (the machine woke or its addresses changed).
+    probe_all: Notify,
+    /// How many wake-all probes were asked for; a test reads it.
+    probes: AtomicU64,
     timing: Mutex<Timing>,
 }
 
@@ -101,6 +130,8 @@ impl Default for Streams {
             supervised: AtomicBool::new(false),
             wake: Notify::new(),
             retry: Notify::new(),
+            probe_all: Notify::new(),
+            probes: AtomicU64::new(0),
             timing: Mutex::new(Timing::default()),
         }
     }
@@ -119,6 +150,11 @@ impl Streams {
     #[cfg(test)]
     pub fn supervised(&self) -> bool {
         self.supervised.load(Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub fn probes_requested(&self) -> u64 {
+        self.probes.load(Ordering::SeqCst)
     }
 
     pub fn cursor(&self, id: &str) -> Cursor {
@@ -184,6 +220,40 @@ pub fn wake(st: &AppState) {
     st.machines.streams.retry.notify_waiters();
 }
 
+/// 29 December 2026 (lane C): the machine woke, or its network addresses
+/// changed (a VPN dialled in or dropped, Wi-Fi switched). Probe every link and
+/// every stream at once and reset the backoff, instead of waiting for the idle
+/// probe (T3 Code #62515). Each computer is refreshed on its own task, so a
+/// dead one never delays another's calls.
+pub fn wake_all(st: &AppState) {
+    st.machines.streams.probes.fetch_add(1, Ordering::SeqCst);
+    wake(st);
+    st.machines.streams.probe_all.notify_waiters();
+    crate::machines::wake_loop(st);
+    if tokio::runtime::Handle::try_current().is_ok() {
+        let st = st.clone();
+        tokio::spawn(async move { crate::machines::refresh_all(&st).await; });
+    }
+}
+
+/// The host's network addresses as a stable set (`interface/ip`), or `None`
+/// when the list could not be read. `if-addrs` is already in the tree (the
+/// Native certificate candidates use it), so no dependency was added.
+pub(crate) fn network_addresses() -> Option<BTreeSet<String>> {
+    let interfaces = if_addrs::get_if_addrs().ok()?;
+    Some(interfaces.into_iter().map(|interface| format!("{}/{}", interface.name, interface.addr.ip())).collect())
+}
+
+/// One poll of the address set: when it changed, probe everything at once.
+/// Returns whether it changed. A read that failed leaves `last` as it was.
+pub(crate) fn on_address_tick(st: &AppState, last: &mut BTreeSet<String>, current: Option<BTreeSet<String>>) -> bool {
+    let Some(current) = current else { return false };
+    if *last == current { return false; }
+    *last = current;
+    wake_all(st);
+    true
+}
+
 /// Starts the supervisor when there is a link and none is running. Like the
 /// 20-second loop, it ends by itself once the last link is gone.
 pub fn ensure(st: &AppState) {
@@ -229,18 +299,23 @@ async fn supervise(st: AppState) {
 /// when the socket dies wait a jittered, growing time and connect again.
 async fn follow(st: AppState, id: String) {
     let mut attempt = 0u32;
-    loop {
+    // When the current outage started: the fast probe runs only for the first
+    // `early_probe_for` after a connection is lost or the machine wakes.
+    let mut lost_since: Option<tokio::time::Instant> = None;
+    'follow: loop {
         match st.db.machine_link_get(&id).ok().flatten() {
             Some(link) if link["state"].as_str() == Some("online") => {}
             _ => break,
         }
         let started = tokio::time::Instant::now();
-        if let Err(error) = one_socket(&st, &id).await {
-            if matches!(error, ClientError::Invalid(_)) {
-                // A link whose address can't be opened is not going to answer.
-                break;
-            }
+        let ended = one_socket(&st, &id).await;
+        if let Err(ClientError::Invalid(_)) = ended {
+            // A link whose address can't be opened is not going to answer.
+            break;
         }
+        // A socket that opened and dropped is a new loss; a connect that failed
+        // keeps the original loss time, so a long outage does not restart the window.
+        if ended.is_ok() || lost_since.is_none() { lost_since = Some(tokio::time::Instant::now()); }
         let timing = st.machines.streams.timing();
         // Reset only after the socket stayed up: a link that accepts and drops
         // at once must not be retried every second for ever.
@@ -249,10 +324,37 @@ async fn follow(st: AppState, id: String) {
         }
         let delay = backoff(attempt, &timing);
         attempt = attempt.saturating_add(1);
-        tokio::select! {
-            _ = tokio::time::sleep(delay) => {}
-            _ = st.machines.streams.retry.notified() => { attempt = 0; }
-            _ = st.stopping.notified() => break,
+        // 29 December 2026 (T3 PR 64147; capped 30 December 2026): during the
+        // backoff, for the first 60 seconds after the loss or a wake, probe the
+        // host's cheap unauthenticated-safe `/api/ping` about once a second with
+        // small jitter and reconnect on the first answer. After that, and for a
+        // refused sign-in, only the normal backoff runs. Stop ends the wait.
+        let deadline = tokio::time::Instant::now() + delay;
+        let mut refused = false;
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() { break; }
+            let window_open = early_probe_window_open(lost_since.map(|at| at.elapsed()), timing.early_probe_for);
+            let step = if refused || !window_open { left } else { early_probe_wait(&timing).min(left) };
+            let mut woke = false;
+            tokio::select! {
+                _ = tokio::time::sleep(step) => {}
+                _ = st.machines.streams.retry.notified() => { attempt = 0; woke = true; }
+                _ = st.stopping.notified() => { break 'follow; }
+            }
+            if woke {
+                // A wake (sleep or address change) restarts the fast-probe window.
+                lost_since = Some(tokio::time::Instant::now());
+                break;
+            }
+            // Re-check after the wait: the window may have closed while we slept.
+            let window_open = early_probe_window_open(lost_since.map(|at| at.elapsed()), timing.early_probe_for);
+            if refused || !window_open || tokio::time::Instant::now() >= deadline { break; }
+            match client::ping(&st, &id, timing.probe_wait).await {
+                Ok(true) => break,
+                Err(ClientError::Revoked) => { refused = true; }
+                _ => {}
+            }
         }
     }
     st.machines.streams.following.lock().unwrap().remove(&id);
@@ -318,6 +420,21 @@ async fn one_socket(st: &AppState, id: &str) -> Result<(), ClientError> {
                 }
                 match tokio::time::timeout(timing.probe_wait, read.next()).await {
                     // The answer may be the event that was waiting all along.
+                    Ok(Some(Ok(Message::Text(text)))) => {
+                        probe_at = tokio::time::Instant::now() + timing.idle_probe;
+                        handle_frame(st, id, &text).await;
+                    }
+                    Ok(Some(Ok(_))) => { probe_at = tokio::time::Instant::now() + timing.idle_probe; }
+                    _ => break,
+                }
+            }
+            _ = st.machines.streams.probe_all.notified() => {
+                // The machine woke or its addresses changed: probe the socket
+                // now rather than after a whole idle period.
+                if write.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    break;
+                }
+                match tokio::time::timeout(timing.probe_wait, read.next()).await {
                     Ok(Some(Ok(Message::Text(text)))) => {
                         probe_at = tokio::time::Instant::now() + timing.idle_probe;
                         handle_frame(st, id, &text).await;
@@ -419,5 +536,50 @@ mod tests {
         let error = ClientError::Invalid("no".to_string());
         assert!(matches!(error, ClientError::Invalid(_)));
         assert!(!matches!(ClientError::Unreachable, ClientError::Invalid(_)));
+    }
+
+    /// Acceptance item 7: a changed address set (VPN on or off, Wi-Fi switch)
+    /// probes every link and stream at once; an unchanged set does not.
+    #[test]
+    fn a_changed_address_set_triggers_a_probe_and_an_unchanged_one_does_not() {
+        let (st, _) = crate::phase2a_tests::state();
+        let base: BTreeSet<String> = ["eth0/10.0.0.2".to_owned()].into_iter().collect();
+        let mut last = base.clone();
+        let before = st.machines.streams.probes_requested();
+        assert!(!on_address_tick(&st, &mut last, Some(base.clone())), "the same set is no change");
+        assert_eq!(st.machines.streams.probes_requested(), before, "no probe on an unchanged set");
+        let mut vpn_on = base.clone();
+        vpn_on.insert("tun0/10.8.0.2".to_owned());
+        assert!(on_address_tick(&st, &mut last, Some(vpn_on)), "VPN on is a change");
+        assert_eq!(st.machines.streams.probes_requested(), before + 1, "a changed set asks for a probe at once");
+        assert!(last.contains("tun0/10.8.0.2"));
+        assert!(!on_address_tick(&st, &mut last, None), "a failed read is not a change");
+        assert_eq!(st.machines.streams.probes_requested(), before + 1);
+        // The early probe waits about a second, with small jitter.
+        let timing = Timing { early_probe: Duration::from_millis(1_000), ..Timing::default() };
+        for _ in 0..20 {
+            let wait = early_probe_wait(&timing);
+            assert!(wait >= Duration::from_millis(1_000) && wait <= Duration::from_millis(1_250), "about a second with jitter: {wait:?}");
+        }
+        assert!(network_addresses().is_some(), "if-addrs lists this machine's interfaces");
+    }
+
+    /// Review item 11: the fast probe runs only for the first 60 s after a
+    /// loss or wake, with an explicit clock so the boundary is deterministic.
+    #[test]
+    fn the_early_probe_window_closes_after_sixty_seconds() {
+        let timing = Timing::default();
+        assert_eq!(timing.early_probe_for, Duration::from_secs(60));
+        assert!(early_probe_window_open(Some(Duration::ZERO), timing.early_probe_for));
+        assert!(early_probe_window_open(Some(Duration::from_millis(59_999)), timing.early_probe_for));
+        assert!(!early_probe_window_open(Some(Duration::from_secs(60)), timing.early_probe_for), "closed at the boundary");
+        assert!(!early_probe_window_open(Some(Duration::from_secs(61)), timing.early_probe_for));
+        assert!(!early_probe_window_open(None, timing.early_probe_for), "no loss yet means no probe");
+        // The wait itself stays near `early_probe`, with jitter capped.
+        let short = Timing { early_probe: Duration::from_millis(20), ..Timing::default() };
+        for _ in 0..20 {
+            let wait = early_probe_wait(&short);
+            assert!(wait >= Duration::from_millis(20) && wait <= Duration::from_millis(25), "jitter is at most a quarter: {wait:?}");
+        }
     }
 }

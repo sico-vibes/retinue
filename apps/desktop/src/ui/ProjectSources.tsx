@@ -6,9 +6,18 @@ import { CircleAlert, CircleCheck, FolderOpen, GitBranch, LoaderCircle } from 'l
 import type { Project } from '../types'
 import { openProjectFolder, rpc } from '../tauri'
 import { reasonText } from './errorCopy'
+import { ProgressPulse, type LiveProgress } from './AgentInstall'
 
 
-export type CloneJob = { id: string; url: string; target: string; state: 'running' | 'done' | 'failed' | 'cancelled'; detail: string | null; project: Project | null }
+export type CloneJob = { id: string; url: string; target: string; state: 'running' | 'done' | 'failed' | 'cancelled'; detail: string | null; project: Project | null } & LiveProgress
+
+/** A running clone on one line: how far, for how long, how fast, or that nothing has moved. */
+export function CloneProgress({ job, where }: { job: LiveProgress | null; where?: string }) {
+  const percent = typeof job?.percent === 'number' ? Math.min(100, Math.floor(job.percent)) : null
+  return <span className="clone-progress"><span role="status">Cloning{where ? ` on ${where}` : ''}{percent === null ? '…' : ` ${percent}%`}</span>{job && <ProgressPulse job={job} />}
+    {percent !== null && <span className="clone-progress-bar" role="progressbar" aria-label="Clone progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><i style={{ width: `${percent}%` }} /></span>}
+  </span>
+}
 
 /** The folder a clone would make: the URL's last part without `.git`. */
 export function nameFromCloneUrl(url: string): string {
@@ -107,7 +116,7 @@ export function CloneProject({ onCancel, onDone, onBusy }: { onCancel: () => voi
     <label className="new-project-field"><span>Folder name</span>
       <input value={name} maxLength={80} spellCheck={false} disabled={running} placeholder={nameFromCloneUrl(url) || 'repo'} onChange={(event) => setName(event.target.value)} />
     </label>
-    {running && <p className="clone-running" role="status"><LoaderCircle size={14} className="spinning" aria-hidden="true" />Cloning. Large repositories can take a while.</p>}
+    {running && <div className="clone-running"><LoaderCircle size={14} className="spinning" aria-hidden="true" /><CloneProgress job={job} /></div>}
     {problem && <p className="new-project-error" role="alert">{problem}</p>}
     <div className="blob-dialog-actions">
       {running && job

@@ -175,6 +175,25 @@ export function normalizeQueueState(value: unknown): PromptQueueState {
   return { items: Array.isArray(source.items) ? source.items.filter(isQueuedPrompt) : [], paused: source.paused === true }
 }
 
+/** One configuration warning kept on a runtime row, bounded and deduplicated there. */
+export interface RuntimeNotice {
+  code: string
+  text: string
+  firstSeenAt: string
+  lastSeenAt: string
+}
+
+export type ProblemAction = 'retry' | 'sign_in' | 'update_agent' | 'new_conversation' | 'hand_over' | 'open_settings' | 'open_logs' | 'rescan'
+
+/** One problem object for a failed turn: a plain line and the next steps the daemon offers. */
+export interface TurnProblem {
+  code: string
+  line: string
+  actions: ProblemAction[]
+  retryable: boolean
+  healing: { state: 'trying' | 'healed' | 'gave_up'; what: string } | null
+}
+
 export interface Runtime extends JsonRecord {
   id: string
   provider: string
@@ -195,6 +214,8 @@ export interface Runtime extends JsonRecord {
   enabled?: boolean
   disabled?: boolean
   capabilities?: JsonRecord | string[]
+  /** The coding agent's own warnings about its configuration, newest last; at most 20. */
+  notices?: RuntimeNotice[]
 }
 
 export interface Agent extends JsonRecord {
@@ -303,6 +324,8 @@ export interface MessageMeta extends JsonRecord {
   /** `blob_created` notices: the new bot and the name it was given. */
   agentId?: string
   name?: string
+  /** Provider notices: `config` warnings belong on the runtime row; `conversation` notices stay visible. */
+  noticeKind?: 'config' | 'conversation'
 }
 
 export interface UserQuestion extends JsonRecord {
@@ -345,7 +368,11 @@ export interface PlanItem { text: string; status: PlanItemStatus }
 /** The turn's own task list: the whole list on every update, replaced rather than patched. */
 export interface TurnPlan { items: PlanItem[]; updatedAt?: string }
 /** A turn row of a conversation. `plan` is present while the turn has a task list. */
-export interface SessionTurn extends JsonRecord { plan?: TurnPlan }
+export interface SessionTurn extends JsonRecord {
+  plan?: TurnPlan
+  problem?: TurnProblem | null
+  dismissedAt?: string | null
+}
 
 /** Per-conversation execution pins. Absent speed/mode keys follow the blob. */
 export interface SessionModelLock {
@@ -397,8 +424,12 @@ export interface Session extends JsonRecord {
   interrupted?: boolean
   /** When its usage limit resets, while it is waiting for one. */
   limitedUntil?: string | null
-  /** Whether this conversation continues on its own when its usage limit resets. Present only when the daemon keeps it per conversation. */
+  /** Whether `limitedUntil` is only a guessed look-again: no source (provider, sentence or usage reading) named it. */
+  limitGuessed?: boolean
+  /** Effective: whether this conversation continues on its own when its usage limit resets (the owner's choice, or the global setting). */
   limitAutoResume?: boolean
+  /** The owner's own choice: null follows the global setting; true or false sticks across episodes, restarts and the end of a limit. */
+  limitAutoResumeChoice?: boolean | null
   /** The owner asked this limited conversation to stay quiet until woken. */
   limitSnoozed?: boolean
   /** Snoozed until it needs the owner: no alerts for progress; an approval, a question or a failure wakes it. Present only while set. */
@@ -554,7 +585,10 @@ export function applyEvent(snapshot: Snapshot, event: DaemonEvent): Snapshot {
     const provider = typeof payload.provider === 'string' ? payload.provider : undefined
     const quota = payload.quota && typeof payload.quota === 'object' ? payload.quota as JsonRecord : undefined
     if (!provider || !quota) return { ...snapshot, sequence }
-    const row = quota.snapshot && typeof quota.snapshot === 'object'
+    // A daemon row always names its snapshot slot (null on a failed read or read off);
+    // a bare snapshot from an older sender has none and is wrapped as a fresh row.
+    const stored = Object.prototype.hasOwnProperty.call(quota, 'snapshot') || Object.prototype.hasOwnProperty.call(quota, 'lastError')
+    const row = stored
       ? { ...quota, provider }
       : { provider, runtimeId: quota.runtimeId, snapshot: quota, fetchedAt: quota.fetchedAt, lastAttemptAt: quota.fetchedAt, failureCount: 0, retryAfter: null, lastError: null }
     // One event per account: another account of the same coding agent keeps its own row.

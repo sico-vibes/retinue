@@ -372,13 +372,50 @@ fn has_host_path(text: &str) -> bool {
     drive || absolute || text.contains("\\\\") || ["/home/", "/Users/", "/mnt/", "/var/folders/"].iter().any(|home| text.contains(home))
 }
 
+/// The only message meta a handoff carries (29 December 2026, T3 issue 68838):
+/// what kind it is and who sent it. Never a host path, a token, a group, an id
+/// or file content.
+pub(crate) fn safe_meta(meta: &Value) -> Value {
+    let Some(object) = meta.as_object() else { return json!({}) };
+    let clean = |text: &str, max: usize| {
+        let text = text.trim();
+        !text.is_empty() && text.chars().count() <= max && !has_host_path(text) && !retinue_security::contains_secret_marker(text)
+    };
+    let mut out = serde_json::Map::new();
+    if let Some(kind) = object.get("kind").and_then(Value::as_str).filter(|kind| clean(kind, 40) && kind.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')) {
+        out.insert("kind".to_owned(), json!(kind.trim()));
+    }
+    if let Some(origin) = object.get("origin").and_then(Value::as_object) {
+        let mut safe = serde_json::Map::new();
+        for key in ["kind", "client"] {
+            if let Some(value) = origin.get(key).and_then(Value::as_str).filter(|value| clean(value, 40)) {
+                safe.insert(key.to_owned(), json!(value.trim()));
+            }
+        }
+        if !safe.is_empty() { out.insert("origin".to_owned(), Value::Object(safe)); }
+    }
+    if let Some(from) = object.get("fromName").and_then(Value::as_str).filter(|name| clean(name, 60)) {
+        out.insert("fromName".to_owned(), json!(from.trim()));
+    }
+    Value::Object(out)
+}
+
+/// Whether the owner typed this message themself: a `user` message that no
+/// automation, schedule, task, teammate, retry, continuation or outside client
+/// sent. The kinds Retinue writes itself live in one shared function.
+fn owner_typed(message: &Value) -> bool {
+    message["role"].as_str() == Some("user") && !crate::session_reader::retinue_written_user_meta(&message["meta"])
+}
+
 /// The conversation's text, for the package: roles `user`, `assistant` and `notice` only, newest 2,000
-/// and at most 16 MiB. A notice that names a host path is left out. Returns `(messages, truncated,
-/// pictures)`.
+/// and at most 16 MiB. A notice that names a host path is left out. On a cut, one unbroken run of
+/// the newest messages is kept, plus the first and last message the owner typed themself; an owner
+/// message that alone would exceed the cap is shortened and marked rather than going over it. Each
+/// message carries only the safe meta allow-list. Returns `(messages, truncated, pictures)`.
 fn package_messages(row: &Value) -> (Vec<Value>, bool, u64) {
     let all = row["messages"].as_array().cloned().unwrap_or_default();
     let pictures = all.iter().map(|message| message["attachments"].as_array().map_or(0, Vec::len) as u64).sum();
-    let mut kept: Vec<&Value> = all
+    let kept: Vec<&Value> = all
         .iter()
         .filter(|message| match message["role"].as_str() {
             Some("user" | "assistant") => true,
@@ -386,33 +423,95 @@ fn package_messages(row: &Value) -> (Vec<Value>, bool, u64) {
             _ => false,
         })
         .collect();
+    let count = kept.len();
+    let first_owner = kept.iter().position(|message| owner_typed(message));
+    let last_owner = kept.iter().rposition(|message| owner_typed(message));
+    let mut required: Vec<usize> = [first_owner, last_owner].into_iter().flatten().collect();
+    required.sort_unstable();
+    required.dedup();
+    let size_of = |index: usize| kept[index]["content"].as_str().map_or(0, str::len) + 256;
     let mut truncated = false;
-    if kept.len() > MAX_MESSAGES {
-        kept = kept.split_off(kept.len() - MAX_MESSAGES);
-        truncated = true;
-    }
+    // 1. One unbroken run of the newest messages, within both caps.
+    let mut keep: Vec<usize> = Vec::new();
     let mut total = 0usize;
-    let mut start = 0usize;
-    for (at, message) in kept.iter().enumerate().rev() {
-        total += message["content"].as_str().map_or(0, str::len) + 256;
-        if total > MAX_BYTES {
-            start = at + 1;
-            truncated = true;
-            break;
-        }
+    for index in (0..count).rev() {
+        let size = size_of(index);
+        if keep.len() >= MAX_MESSAGES || total + size > MAX_BYTES { truncated = true; break; }
+        total += size;
+        keep.push(index);
     }
-    let out = kept[start..]
+    if keep.len() < count { truncated = true; }
+    // 2. The owner's messages are kept even when they sit outside the run; room
+    // is made by dropping the oldest run items, and a message too large for the
+    // cap on its own is shortened and marked.
+    const SHORTENED: &str = " … [shortened]";
+    let mut shortened: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
+    for (at, &index) in required.iter().enumerate() {
+        if keep.contains(&index) { continue; }
+        truncated = true;
+        let mut size = size_of(index);
+        while total + size > MAX_BYTES || keep.len() >= MAX_MESSAGES {
+            // `keep` is newest first, so the oldest item of the run is last.
+            let Some(position) = keep.iter().rposition(|other| !required.contains(other)) else { break };
+            let removed = keep.remove(position);
+            total = total.saturating_sub(size_of(removed));
+        }
+        let avail = MAX_BYTES.saturating_sub(total);
+        if size > avail {
+            // Leave room for the owner messages after this one, then shorten
+            // this one's text with a marker so the package never exceeds its cap.
+            let reserve = (required.len() - at - 1) * (256 + SHORTENED.len());
+            let original = kept[index]["content"].as_str().unwrap_or("");
+            let target = avail.saturating_sub(256 + SHORTENED.len() + reserve);
+            let mut text = String::new();
+            for ch in original.chars() {
+                if text.len() + ch.len_utf8() > target { break; }
+                text.push(ch);
+            }
+            text.push_str(SHORTENED);
+            size = text.len() + 256;
+            shortened.insert(index, text);
+        }
+        total += size;
+        keep.push(index);
+    }
+    keep.sort_unstable();
+    let out = keep
         .iter()
-        .map(|message| json!({"id": message["id"], "role": message["role"], "content": message["content"], "createdAt": message["createdAt"]}))
+        .map(|index| {
+            let message = kept[*index];
+            let mut item = json!({
+                "id": message["id"],
+                "role": message["role"],
+                "content": shortened.get(index).cloned().unwrap_or_else(|| message["content"].as_str().unwrap_or("").to_owned()),
+                "createdAt": message["createdAt"],
+                "meta": safe_meta(&message["meta"]),
+            });
+            if shortened.contains_key(index) { item["shortened"] = json!(true); }
+            item
+        })
         .collect();
     (out, truncated, pictures)
 }
 
+/// The conversation's own model choice, limited to the model fields a handoff
+/// carries (29 December 2026, T3 PR 48622). Never a permission mode.
+fn carry_model_lock(row: &Value) -> Value {
+    let lock = &row["modelLock"];
+    if !lock.is_object() { return Value::Null; }
+    let mut out = json!({
+        "model": lock.get("model").filter(|value| value.is_string()).cloned().unwrap_or(Value::Null),
+        "thinking": lock.get("thinking").filter(|value| value.is_string()).cloned().unwrap_or(Value::Null),
+    });
+    if let Some(tier) = lock.get("serviceTier").filter(|value| value.is_string()) { out["serviceTier"] = tier.clone(); }
+    if out["model"].is_null() && out["thinking"].is_null() && out["serviceTier"].is_null() { return Value::Null; }
+    out
+}
+
 /// The fixed note the taking machine shows: where it came from and when, the branch, and what did
 /// not travel. No model writes it.
-fn note_text(from: &str, facts: &Facts, head: Option<&str>, files: &[String]) -> String {
-    let when = chrono::Utc::now().format("%Y-%m-%d %H:%M UTC");
-    let mut text = format!("Taken over from {from} on {when}.");
+fn note_text(from: &str, facts: &Facts, head: Option<&str>, files: &[String], truncated: bool) -> String {
+    let mut text = format!("Taken over from {from}.");
     match &facts.own {
         Some(own) => {
             let short: String = head.unwrap_or("").chars().take(7).collect();
@@ -430,6 +529,7 @@ fn note_text(from: &str, facts: &Facts, head: Option<&str>, files: &[String]) ->
             text.push_str(&format!(" The files stayed on {from}{}.", if left > 0 { format!(", including {left} uncommitted {}", if left == 1 { "file" } else { "files" }) } else { String::new() }));
         }
     }
+    if truncated { text.push_str(" Older messages were left out."); }
     text.push_str(&format!(" Pictures, tool steps and thinking stayed on {from}."));
     text
 }
@@ -531,7 +631,7 @@ async fn prepare_inner(st: &AppState, lease: &Lease, commit_uncommitted: bool) -
     if after.own.is_some() {
         after.git.uncommitted = 0;
     }
-    let note = note_text(&machines::machine_name(st), &after, head.as_deref(), &files);
+    let note = note_text(&machines::machine_name(st), &after, head.as_deref(), &files, truncated);
     let package = json!({
         "version": 1,
         "session": {
@@ -540,6 +640,7 @@ async fn prepare_inner(st: &AppState, lease: &Lease, commit_uncommitted: bool) -
         },
         "bot": bot,
         "repo": {"identity": after.git.identity, "url": after.git.url, "branch": after.git.branch, "head": head},
+        "modelLock": carry_model_lock(&row),
         "note": note,
         "messages": messages,
         "truncated": truncated,
@@ -822,8 +923,10 @@ fn package_ok(package: &Value, session_id: &str) -> bool {
         && package["messages"].as_array().is_some_and(|messages| {
             messages.len() <= MAX_MESSAGES
                 && messages.iter().map(|message| message["content"].as_str().map_or(0, str::len)).sum::<usize>() <= MAX_BYTES
-                && messages.iter().all(|message| text(&message["id"]) && text(&message["role"]) && text(&message["content"]))
+                && messages.iter().all(|message| text(&message["id"]) && text(&message["role"]) && text(&message["content"]) && message.get("meta").is_none_or(Value::is_object))
         })
+        // Old peers send neither `meta` nor `modelLock`; both stay optional.
+        && package.get("modelLock").is_none_or(|lock| lock.is_null() || (lock.is_object() && ["model", "thinking"].iter().all(|key| lock.get(*key).is_none_or(|value| value.is_null() || value.is_string()))))
         && text(&package["note"])
 }
 
@@ -1076,7 +1179,55 @@ impl Run<'_> {
             None => Undo::Delete,
         };
         st.db.session_import(&row).map_err(|_| "The conversation could not be stored.".to_string())?;
-        st.db.session_import_messages(sid, &package["messages"]).map_err(|_| "The conversation's messages could not be stored.".to_string())?;
+        // The safe meta allow-list is applied again on arrival: an old or edited
+        // package can never put anything else on a stored message.
+        let messages: Vec<Value> = package["messages"].as_array().into_iter().flatten().map(|message| {
+            json!({
+                "id": message["id"], "role": message["role"], "content": message["content"],
+                "createdAt": message["createdAt"], "meta": safe_meta(&message["meta"]),
+            })
+        }).collect();
+        st.db.session_import_messages(sid, &json!(messages)).map_err(|_| "The conversation's messages could not be stored.".to_string())?;
+        // The conversation's model choice travels, and is dropped when this
+        // computer does not offer that model (29 December 2026, T3 PR 48622).
+        if let Some(lock) = package["modelLock"].as_object() {
+            let wanted = json!({
+                "model": lock.get("model").filter(|value| value.is_string()).cloned().unwrap_or(Value::Null),
+                "thinking": lock.get("thinking").filter(|value| value.is_string()).cloned().unwrap_or(Value::Null),
+            });
+            let wanted_tier = lock.get("serviceTier").and_then(Value::as_str).filter(|tier| !tier.is_empty());
+            if !wanted["model"].is_null() || !wanted["thinking"].is_null() || wanted_tier.is_some() {
+                let catalog = {
+                    let runtimes = st.runtimes.read().await.clone();
+                    match runtimes.iter().find(|runtime| runtime["id"] == runtime_id).cloned() {
+                        Some(runtime) => match tokio::time::timeout(Duration::from_secs(8), crate::catalog::get(st, &runtime, None, None, crate::catalog::Mode::CachedOnly)).await {
+                            Ok(Ok(Some(served))) => Some(served.value),
+                            _ => None,
+                        },
+                        None => None,
+                    }
+                };
+                let moved = crate::runtimes::moved_bot_options(provider, &wanted, catalog.as_ref());
+                if !moved.checked || moved.model_kept {
+                    let mut kept = json!({"model": moved.model, "thinking": moved.thinking});
+                    // The speed tier is restored only when this computer's
+                    // catalog lists it for the chosen model.
+                    if let (Some(tier), Some(cat)) = (wanted_tier, catalog.as_ref()) {
+                        if cat["validated"] == true && cat["fallback"] != true {
+                            let offered = cat["models"].as_array().is_some_and(|models| {
+                                models.iter().find(|model| kept["model"].as_str().is_some_and(|id| model["id"] == id)).is_some_and(|model| {
+                                    model["serviceTiers"].as_array().is_some_and(|tiers| tiers.iter().any(|candidate| candidate["id"] == tier))
+                                })
+                            });
+                            if offered { kept["serviceTier"] = json!(tier); }
+                        }
+                    }
+                    if !kept["model"].is_null() || !kept["thinking"].is_null() || kept.get("serviceTier").is_some() {
+                        let _ = st.db.set_session_model_lock(sid, &kept);
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1099,7 +1250,7 @@ impl Run<'_> {
         } else {
             crate::knowledge::announce_context_loss(st, sid).await;
             let note = package.and_then(|package| package["note"].as_str()).map(str::to_string).unwrap_or_else(|| format!("Taken over from {from_name}."));
-            crate::team::note(st, sid, &note, json!({"kind": "handoff", "fromMachineId": args.machine_id, "fromName": args.machine_name})).await;
+            crate::team::note(st, sid, &note, json!({"kind": "handoff", "fromMachineId": args.machine_id, "fromName": args.machine_name, "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)})).await;
         }
         // A fresh copy runs the project's setup steps before its first turn, as any new copy does.
         if let Ok(row) = st.db.session_detail(sid) {
@@ -1188,11 +1339,167 @@ fn the_note_is_fixed_text_that_names_the_branch_and_what_stayed() {
         git: GitFacts { ahead: 3, ..GitFacts::default() },
     };
     let files: Vec<String> = (0..15).map(|at| format!("src/f{at}.rs")).collect();
-    let note = note_text("Desk", &facts, Some("0123456789abcdef"), &files);
-    assert!(note.starts_with("Taken over from Desk on "), "{note}");
+    let note = note_text("Desk", &facts, Some("0123456789abcdef"), &files, false);
+    assert!(note.starts_with("Taken over from Desk."), "{note}");
+    assert!(!note.contains(" UTC"), "no timestamp in the note text: {note}");
     assert!(note.contains("Branch retinue/fix at 0123456, 3 commits ahead."), "{note}");
     assert!(note.contains("src/f11.rs and 3 more."), "at most 12 files: {note}");
     assert!(!note.contains("src/f12.rs"));
     assert!(note.ends_with("Pictures, tool steps and thinking stayed on Desk."));
+    let cut = note_text("Desk", &facts, Some("0123456789abcdef"), &files, true);
+    assert!(cut.contains("Older messages were left out."), "{cut}");
+}
+
+#[test]
+fn an_older_package_without_meta_or_model_lock_is_still_accepted() {
+    let package = json!({
+        "version": 1,
+        "session": {"id": "s", "title": "T", "createdAt": "2026-10-01T00:00:00.000Z"},
+        "bot": {"name": "Rae", "provider": "codex"},
+        "note": "Taken over from Desk.",
+        "messages": [{"id": "m1", "role": "user", "content": "hi", "createdAt": "2026-10-01T00:00:00.000Z"}],
+    });
+    assert!(package_ok(&package, "s"), "old peers send neither field");
+    let mut ok = package.clone();
+    ok["modelLock"] = json!({"model": "alpha", "thinking": "low"});
+    ok["messages"][0]["meta"] = json!({"kind": "blob_reply"});
+    assert!(package_ok(&ok, "s"));
+    let mut bad = package;
+    bad["modelLock"] = json!({"model": 5});
+    assert!(!package_ok(&bad, "s"), "a malformed lock is refused");
+}
+
+#[test]
+fn the_first_and_last_owner_messages_survive_a_cut_and_meta_is_an_allow_list() {
+    let owned = |at: usize, text: &str| json!({"id": format!("u{at}"), "role": "user", "content": text, "createdAt": "2026-10-01T00:00:00.000Z"});
+    let auto = |at: usize, kind: &str| json!({"id": format!("a{at}"), "role": "user", "content": "auto", "createdAt": "2026-10-01T00:00:00.000Z", "meta": {"kind": kind}});
+    // A heavy conversation: the oldest owner instruction and the newest owner
+    // message stay even though the cut is by bytes and drops the rest.
+    let heavy_reply = |at: usize| json!({"id": format!("r{at}"), "role": "assistant", "content": "y".repeat(800_000), "createdAt": "2026-10-01T00:00:00.000Z"});
+    let mut messages = vec![owned(0, "Keep the migration reversible.")];
+    for at in 1..30 { messages.push(auto(at, "automation")); messages.push(heavy_reply(at)); }
+    messages.push(owned(99, "And do not touch the public API."));
+    let (kept, truncated, _) = package_messages(&json!({"messages": messages}));
+    assert!(truncated);
+    assert_eq!(kept.first().unwrap()["id"], "u0", "the owner's first message is kept");
+    assert_eq!(kept.last().unwrap()["id"], "u99", "the owner's last message is kept");
+    // An automated user message is never taken for the owner's own words.
+    assert!(!owner_typed(&auto(1, "automation")));
+    assert!(!owner_typed(&json!({"role": "user", "content": "from outside", "meta": {"origin": {"kind": "mcp"}}})));
+    assert!(owner_typed(&owned(1, "typed by the owner")));
+    // Safe meta only: kind and who sent it, never a path, token, id or content.
+    let meta = safe_meta(&json!({
+        "kind": "blob_reply", "fromName": "Ada", "fromAgentId": "secret-id",
+        "path": "C:\\Users\\sam\\repo", "content": "file text",
+        "origin": {"kind": "mcp", "client": "Bearer sk-ant-1234567890abcdef", "token": "t"},
+    }));
+    let meta_text = meta.to_string();
+    assert_eq!(meta["kind"], "blob_reply");
+    assert_eq!(meta["fromName"], "Ada");
+    assert_eq!(meta["origin"]["kind"], "mcp", "non-secret origin fields stay");
+    assert!(!meta_text.contains("secret-id") && !meta_text.contains("sam") && !meta_text.contains("sk-ant") && !meta_text.contains("file text"), "{meta}");
+}
+
+/// Review item 12: the package keeps one unbroken run of the newest messages
+/// plus the owner's first message, never bridging a hole; an owner message too
+/// large for the cap is shortened and marked and the package stays under it.
+#[test]
+fn the_package_never_bridges_a_hole_and_shortens_an_oversized_owner_message() {
+    let message = |id: &str, role: &str, content: &str| json!({"id": id, "role": role, "content": content, "createdAt": "2026-10-01T00:00:00.000Z"});
+    let huge = "H".repeat(17 * 1024 * 1024);
+    let messages = vec![
+        message("u0", "user", "owner first"),
+        message("m1", "assistant", "older small message"),
+        message("m2", "assistant", &huge),
+        message("m3", "assistant", "newest small one"),
+        message("m4", "assistant", "newest small two"),
+    ];
+    let (kept, truncated, _) = package_messages(&json!({"messages": messages}));
+    assert!(truncated);
+    let ids: Vec<&str> = kept.iter().map(|m| m["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, vec!["u0", "m3", "m4"], "newest unbroken run m3,m4 plus the owner's first message; older m1 is not pulled across the hole");
+    assert!(!kept.iter().any(|m| m["id"] == "m1"), "no hole is bridged");
+
+    // One owner message alone over the cap: shortened with a marker, never over.
+    let oversized = "O".repeat(17 * 1024 * 1024);
+    let (kept, truncated, _) = package_messages(&json!({"messages": [message("u0", "user", &oversized)]}));
+    assert!(truncated);
+    assert_eq!(kept.len(), 1);
+    let text = kept[0]["content"].as_str().unwrap();
+    assert!(text.ends_with(" … [shortened]"), "says it was shortened: {}", &text[text.len().saturating_sub(40)..]);
+    assert_eq!(kept[0]["shortened"], true);
+    let stored = kept.iter().map(|m| m["content"].as_str().unwrap().len() + 256).sum::<usize>();
+    assert!(stored <= MAX_BYTES, "never over the byte cap: {stored} vs {MAX_BYTES}");
+
+    // Both the first and the last owner message huge: both fit within the cap.
+    let (kept, truncated, _) = package_messages(&json!({"messages": [message("u0", "user", &oversized), message("u9", "user", &oversized)]}));
+    assert!(truncated);
+    let stored = kept.iter().map(|m| m["content"].as_str().unwrap().len() + 256).sum::<usize>();
+    assert!(stored <= MAX_BYTES, "both shortened owners stay within the cap: {stored} vs {MAX_BYTES}");
+    assert_eq!(kept.iter().filter(|m| m["shortened"] == true).count(), 2);
+}
+
+/// Review item 1: exact list of ids when the byte cap or the count cap forces
+/// room for the owner's messages. Making room must drop the oldest message of
+/// the newest run, never the newest one, so the run stays unbroken and ends
+/// with the newest message.
+#[test]
+fn a_cut_keeps_the_owner_messages_and_one_unbroken_newest_run() {
+    let message = |id: &str, role: &str, content: &str| json!({"id": id, "role": role, "content": content, "createdAt": "2026-10-01T00:00:00.000Z"});
+    // Byte cap reached: eight 2,000,000-byte replies fit; the owner's
+    // 1,000,000-byte message needs room, so the oldest of the eight must go.
+    let assistant = "A".repeat(2_000_000);
+    let owner = "O".repeat(1_000_000);
+    let mut messages = vec![message("m0", "user", &owner)];
+    for index in 1..=12 {
+        messages.push(message(&format!("m{index}"), "assistant", &assistant));
+    }
+    let (kept, truncated, _) = package_messages(&json!({"messages": messages}));
+    assert!(truncated);
+    let ids: Vec<&str> = kept.iter().map(|m| m["id"].as_str().unwrap()).collect();
+    let expected = vec!["m0", "m6", "m7", "m8", "m9", "m10", "m11", "m12"];
+    assert_eq!(ids, expected, "the byte cap drops the oldest reply m5, leaving one unbroken run ending at m12");
+    let stored: usize = kept.iter().map(|m| m["content"].as_str().unwrap().len() + 256).sum();
+    assert!(stored <= MAX_BYTES, "the package stays within its byte cap: {stored} vs {MAX_BYTES}");
+
+    // Count cap reached: 2,101 messages, with the owner's first message at
+    // index 0 and the last owner message at index 50, both outside the newest
+    // 2,000 run (indices 101..=2100). Making room must drop n0101 and n0102,
+    // never the newest two.
+    let mut many = Vec::with_capacity(2101);
+    for index in 0..=2100 {
+        let role = if index == 0 || index == 50 { "user" } else { "assistant" };
+        let content = if role == "user" { "owner message" } else { "short reply" };
+        many.push(message(&format!("n{index:04}"), role, content));
+    }
+    let (kept, truncated, _) = package_messages(&json!({"messages": many}));
+    assert!(truncated);
+    assert_eq!(kept.len(), MAX_MESSAGES, "the count cap is kept");
+    let ids: Vec<String> = kept.iter().map(|m| m["id"].as_str().unwrap().to_owned()).collect();
+    let mut expected: Vec<String> = vec!["n0000".to_owned(), "n0050".to_owned()];
+    expected.extend((103..=2100).map(|index| format!("n{index:04}")));
+    assert_eq!(ids, expected, "both owner messages plus the unbroken run n0103..=n2100");
+    assert_eq!(ids.last().map(String::as_str), Some("n2100"), "the newest message stays");
+    assert_eq!(kept.iter().filter(|m| m["role"] == "user").count(), 2, "both owner messages stay");
+}
+
+/// Review item 13: every kind Retinue writes for a `user` message, and every
+/// non-owner prompt shape (MCP origin, channel field), is not the owner typing.
+#[test]
+fn every_retinue_written_user_kind_is_not_owner_typed() {
+    let kinds = [
+        "automation", "task", "blob_message", "blob_reply", "blob_update", "group_turn", "question_answer",
+        "auto_retry", "auto_resend", "empty_turn_continuation", "watchdog_continuation", "auto_continue",
+        "channel", "handoff", "branched", "context_reset", "steer", "delegation", "mcp",
+    ];
+    for kind in kinds {
+        assert!(crate::session_reader::retinue_written_user_kind(kind), "{kind} is in the shared list");
+        let message = json!({"role": "user", "content": "x", "meta": {"kind": kind}});
+        assert!(!owner_typed(&message), "{kind} is not the owner typing");
+    }
+    assert!(!owner_typed(&json!({"role": "user", "content": "from outside", "meta": {"origin": {"kind": "mcp"}}})));
+    assert!(!owner_typed(&json!({"role": "user", "content": "from telegram", "meta": {"channel": "telegram"}})), "a channel prompt has no kind but is not the owner typing");
+    assert!(owner_typed(&json!({"role": "user", "content": "typed by the owner", "meta": {}})));
+    assert!(owner_typed(&json!({"role": "user", "content": "typed by the owner with a reply", "meta": {"replyTo": {"id": "m1"}}})));
 }
 }

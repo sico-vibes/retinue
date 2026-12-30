@@ -219,6 +219,11 @@ fn now_millis() -> String {
 /// The single turn-ending hook. Called for every terminal turn error after the
 /// team/queue bookkeeping so a paused queue is already recorded.
 pub async fn after_failed_turn(st: &AppState, session_id: &str, turn_id: Option<&str>) {
+    after_failed_turn_at(st, session_id, turn_id, Utc::now()).await
+}
+
+/// `after_failed_turn` with the clock given, so tests are fixed.
+pub(crate) async fn after_failed_turn_at(st: &AppState, session_id: &str, turn_id: Option<&str>, now: DateTime<Utc>) {
     let Some(turn_id) = turn_id else { return; };
     let settings = st.db.settings().unwrap_or(Value::Null);
     let max_wait_secs = settings["retry.maxWaitSecs"]
@@ -233,23 +238,78 @@ pub async fn after_failed_turn(st: &AppState, session_id: &str, turn_id: Option<
     if hint == Some(HintKind::RateLimited) {
         if !st.db.watchdog_claim_turn(turn_id).unwrap_or(false) { return; }
         let seconds = data["hint"]["retryAfterSecs"].as_i64();
-        let mut guessed = false;
-        let reset = if let Some(seconds) = seconds {
+        let text_reset = data["hint"]["textResetAt"]
+            .as_str()
+            .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
+            .map(|at| at.with_timezone(&Utc));
+        let provider = st.db.session_brief(session_id).ok().and_then(|row| row["provider"].as_str().map(str::to_owned));
+        let account = session_account(st, session_id);
+        let model = session_effective_model(st, session_id);
+        // A repeated failure in the same episode may not use a reading fetched
+        // before that episode began to move its due time.
+        let episode_since = st.db.session_limit_since(session_id).ok().flatten()
+            .and_then(|text| DateTime::parse_from_rfc3339(&text).ok())
+            .map(|at| at.with_timezone(&Utc));
+        // The best source first: the provider's structured time, then its own
+        // sentence, then this account's usage reading, then unknown.
+        let (reset, guessed, source): (Option<DateTime<Utc>>, bool, &'static str) = if let Some(seconds) = seconds {
             // An explicit expired window must never fall back to a stale snapshot.
-            (seconds > 0 && seconds <= MAX_MAX_WAIT_SECS * 365).then(|| Utc::now() + Duration::seconds(seconds))
+            ((seconds > 0 && seconds <= MAX_MAX_WAIT_SECS * 365).then(|| now + Duration::seconds(seconds)), false, "provider")
+        } else if let Some(at) = text_reset {
+            ((at > now && at <= now + Duration::days(8)).then_some(at), false, "text")
         } else {
-            let provider = st.db.session_brief(session_id).ok().and_then(|row| row["provider"].as_str().map(str::to_owned));
-            let known = match provider { Some(provider) => latest_blocked_reset(st, &provider, session_id).await, None => None };
-            // Nobody knows when the window opens: look again after 1, 2 and 4 hours.
-            guessed = known.is_none();
-            known.or_else(|| Some(Utc::now() + Duration::hours(1 << st.db.session_recovery_count(session_id).unwrap_or(0).clamp(0, 2))))
+            let (known, already_refreshed) = match provider.as_deref() {
+                Some(provider) => latest_blocked_reset_at(st, provider, &account, model.as_deref(), now, episode_since).await,
+                None => (None, false),
+            };
+            if let Some(at) = known {
+                (Some(at), false, "usage")
+            } else {
+                // Nobody has named a reset yet: refresh this account's usage
+                // reading once and use it when it names a blocked window. One
+                // refresh per decision at most.
+                if !already_refreshed {
+                    if let Some(provider) = provider.as_deref() {
+                        crate::refresh_provider_quota(st, provider, std::time::Duration::from_secs(5)).await;
+                    }
+                }
+                let refreshed = if already_refreshed {
+                    None
+                } else {
+                    match provider.as_deref() {
+                        Some(provider) => blocked_for_account(st, provider, &account, model.as_deref(), now, episode_since),
+                        None => None,
+                    }
+                };
+                if let Some(at) = refreshed {
+                    (Some(at), false, "usage")
+                } else {
+                    // Nobody knows when the window opens: look again after 1, 2 and 4 hours.
+                    let count = st.db.session_recovery_count(session_id).unwrap_or(0).clamp(0, 2);
+                    (Some(now + Duration::hours(1 << count)), true, "none")
+                }
+            }
         };
-        if let Some(until) = reset.filter(|_| !guessed) { crate::spent_accounts::note_limited(st, session_id, until); }
-        let reset = reset.map(|at| at.to_rfc3339_opts(SecondsFormat::Millis, true));
-        let _ = st.db.watchdog_limit(session_id, reset.as_deref());
+        let now_text = now.to_rfc3339_opts(SecondsFormat::Millis, true);
+        let reset_text = reset.map(|at| at.to_rfc3339_opts(SecondsFormat::Millis, true));
+        let _ = st.db.watchdog_limit_at_since(session_id, reset_text.as_deref(), guessed, Some(&now_text));
+        let row = st.db.session_event_summary(session_id).unwrap_or(Value::Null);
+        let stored_reset = row["limitedUntil"].as_str().map(str::to_owned);
+        let stored_at = stored_reset
+            .as_deref()
+            .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
+            .map(|at| at.with_timezone(&Utc));
+        if let Some(until) = stored_at.filter(|_| !guessed) {
+            crate::spent_accounts::note_limited(st, session_id, until);
+        }
+        if let (Some(provider), Some(at)) = (provider.as_deref(), reset.filter(|_| !guessed)) {
+            let at_text = at.to_rfc3339_opts(SecondsFormat::Millis, true);
+            let _ = st.db.watchdog_limit_account(provider, &account, &at_text);
+        }
+        crate::spent_accounts::limit_resume_failed(st, session_id);
         record_decision(st, turn_id, "limited", "usage_limit", &now_millis());
         // Whoever gave this work is told only when it will not go on by itself.
-        let goes_on = reset.is_some() && st.db.session_limit_flags(session_id).is_ok_and(|(resumes, _)| resumes);
+        let goes_on = stored_reset.is_some() && st.db.session_limit_flags(session_id).is_ok_and(|(resumes, _)| resumes);
         let assigned = st.db.session_detail(session_id).is_ok_and(|row| row["link"]["kind"] == "side");
         // A conversation that has used up its automatic continuations cannot be
         // picked up by the sweep, so it is settled once into a state the owner
@@ -259,16 +319,18 @@ pub async fn after_failed_turn(st: &AppState, session_id: &str, turn_id: Option<
         if exhausted { return; }
         if goes_on { crate::tasks::paused(st, session_id, "usage_limit").await; }
         else { work_stopped(st, session_id, "limit_stopped", "Its usage limit was reached. Open the conversation to resume it."); }
-        let row = st.db.session_event_summary(session_id).unwrap_or(Value::Null);
-        let reset = row["limitedUntil"].as_str();
-        let content = match reset {
-            Some(at) if guessed && settings["experimental.resumeAfterUsageLimits"] != false => format!("Limited. The provider did not say until when, so I'll try again at {at}."),
-            Some(_) if guessed => "Limited. The provider did not say until when. Resume when you're ready.".to_owned(),
-            Some(at) if settings["experimental.resumeAfterUsageLimits"] != false => format!("Limited until {at}. I'll pick up when the window opens."),
-            Some(at) => format!("Limited until {at}. Resume when you're ready."),
-            None => "Limited. The provider gave no new reset time. Please try again later.".to_owned(),
+        // The notice is a plain fallback with no timestamp in it: the window
+        // draws the time and countdown from `resetAt` in its meta, and the same
+        // row is updated while the window lasts and after an automatic resume.
+        let content = if stored_reset.is_some() {
+            "Usage limit reached. It continues when the limit resets."
+        } else {
+            "Usage limit reached. Open the conversation to resume it."
         };
-        crate::team::note(st, session_id, &content, json!({"kind":"usage_limit","resetAt":reset})).await;
+        let meta = json!({"kind":"usage_limit","resetAt":stored_reset,"guessed":guessed,"source":source});
+        if let Ok(Some(message)) = st.db.limit_notice_upsert(session_id, content, &meta) {
+            st.emit("message.completed", json!({"sessionId":session_id,"messageId":message["id"],"role":"notice","message":message})).await;
+        }
         st.emit("session.changed", row).await;
         return;
     }
@@ -277,7 +339,6 @@ pub async fn after_failed_turn(st: &AppState, session_id: &str, turn_id: Option<
     let acknowledged = data["delivery"].as_str() == Some("acknowledged");
     let attempt = data["attempt"].as_u64().unwrap_or(0).saturating_add(1) as u32;
     let retry_of = data["retryOf"].as_str().map(str::to_owned).unwrap_or_else(|| turn_id.to_owned());
-    let now = Utc::now();
     // A decline notice is only useful for a retryable-class failure.
     let retryable = matches!(hint, Some(HintKind::Overloaded) | Some(HintKind::RateLimited));
     // The daemon's own record of doubt: the turn ended without `PromptAccepted`.
@@ -290,8 +351,10 @@ pub async fn after_failed_turn(st: &AppState, session_id: &str, turn_id: Option<
     let provider = session.as_ref().and_then(|row| row["provider"].as_str().map(str::to_owned));
 
     let quota_reset = if hint == Some(HintKind::RateLimited) {
+        let account = session_account(st, session_id);
+        let model = session_effective_model(st, session_id);
         match provider.as_deref() {
-            Some(provider) => latest_blocked_reset(st, provider, session_id).await,
+            Some(provider) => latest_blocked_reset_at(st, provider, &account, model.as_deref(), now, None).await.0,
             None => None,
         }
     } else {
@@ -403,8 +466,7 @@ async fn schedule(
             max_attempts
         ),
         RetryKind::RateLimited => format!(
-            "Rate limit reached. Retrying automatically at {} (attempt {} of {}).",
-            at.format("%H:%M"),
+            "Rate limit reached. Retrying automatically (attempt {} of {}).",
             attempt,
             max_attempts
         ),
@@ -559,12 +621,29 @@ pub(crate) fn session_account(st: &AppState, session_id: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The latest reset time among a provider's blocked quota windows. A stale
-/// snapshot is refreshed once; absence never launches a probe. The reading is
-/// the conversation's own account's, because usage follows the account.
-async fn latest_blocked_reset(st: &AppState, provider: &str, session_id: &str) -> Option<DateTime<Utc>> {
-    let now = Utc::now();
-    let account = session_account(st, session_id);
+/// The effective model a conversation runs now, when known.
+fn session_effective_model(st: &AppState, session_id: &str) -> Option<String> {
+    let session = st.db.session_detail(session_id).ok()?;
+    crate::exec_options_for_session(st, &session).ok()?.model
+}
+
+/// Whether a limit applies to this conversation: an account-wide limit always
+/// (no `model` marker), a per-model limit only for its own effective model.
+fn limit_applies(limit: &Value, model: Option<&str>) -> bool {
+    let marker = limit["model"].as_str().map(str::trim).filter(|marker| !marker.is_empty());
+    let Some(marker) = marker else { return true; };
+    let Some(model) = model else { return false; };
+    let marker = marker.to_ascii_lowercase();
+    let model = model.to_ascii_lowercase();
+    model == marker || model.split(|ch: char| !ch.is_ascii_alphanumeric()).any(|part| part == marker)
+}
+
+/// The latest reset time among a provider's blocked quota windows that apply
+/// to this conversation. A stale snapshot is refreshed once; absence never
+/// launches a probe. The reading is the conversation's own account's, because
+/// usage follows the account. A reading fetched before `not_before` (the start
+/// of this limit episode) is never believed.
+async fn latest_blocked_reset_at(st: &AppState, provider: &str, account: &str, model: Option<&str>, now: DateTime<Utc>, not_before: Option<DateTime<Utc>>) -> (Option<DateTime<Utc>>, bool) {
     let matches = |entry: &Value| {
         entry["provider"] == provider && entry["accountId"].as_str().unwrap_or("") == account
     };
@@ -575,18 +654,67 @@ async fn latest_blocked_reset(st: &AppState, provider: &str, session_id: &str) -
         .unwrap_or_default()
         .into_iter()
         .find(matches);
-    if entry.as_ref().and_then(|v| v["fetchedAt"].as_str()).and_then(|s| DateTime::parse_from_rfc3339(s).ok()).is_some_and(|at| (now-at.with_timezone(&Utc)).num_seconds()>600) {
+    let stale = entry.as_ref().and_then(|v| v["fetchedAt"].as_str()).and_then(|s| DateTime::parse_from_rfc3339(s).ok()).is_some_and(|at| (now - at.with_timezone(&Utc)).num_seconds() > 600);
+    // A fresher reading with a full window whose reset time has already passed
+    // no longer names a future window: refresh once before guessing a look-again.
+    let expired = blocked_entry(entry.clone(), now, model, not_before).is_none()
+        && entry.as_ref().is_some_and(|row| expired_blocked_window(row, now, model));
+    let mut refreshed = false;
+    if entry.is_some() && (stale || expired) {
         crate::refresh_provider_quota(st, provider, std::time::Duration::from_secs(5)).await;
+        refreshed = true;
         entry = st.db.quota_snapshots().unwrap_or_default().into_iter().find(matches);
     }
-    blocked_reset(entry, now)
+    (blocked_entry(entry, now, model, not_before), refreshed)
 }
 
-pub(crate) fn blocked_reset(entry: Option<Value>, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+/// Whether the reading holds a full window that applies to this conversation
+/// and whose reset time is already past.
+fn expired_blocked_window(entry: &Value, now: DateTime<Utc>, model: Option<&str>) -> bool {
+    let Some(limits) = entry["snapshot"]["limits"].as_array() else { return false; };
+    limits.iter().filter(|limit| limit_applies(limit, model)).any(|limit| {
+        [&limit["primary"], &limit["secondary"]].iter().any(|window| {
+            let blocked = window["usedPercent"].as_u64().is_some_and(|used| used >= 100);
+            let reset = window["resetsAt"]
+                .as_str()
+                .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+                .map(|value| value.with_timezone(&Utc));
+            blocked && reset.is_some_and(|at| at <= now)
+        })
+    })
+}
+
+/// The account's current reading alone, without refreshing it. A reading
+/// fetched before `not_before` (the conversation's limit episode began) is
+/// not believed: an older reading must not move the due time.
+fn blocked_for_account(st: &AppState, provider: &str, account: &str, model: Option<&str>, now: DateTime<Utc>, not_before: Option<DateTime<Utc>>) -> Option<DateTime<Utc>> {
+    let entry = st
+        .db
+        .quota_snapshots()
+        .ok()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|entry| entry["provider"] == provider && entry["accountId"].as_str().unwrap_or("") == account);
+    blocked_entry(entry, now, model, not_before)
+}
+
+fn blocked_entry(entry: Option<Value>, now: DateTime<Utc>, model: Option<&str>, not_before: Option<DateTime<Utc>>) -> Option<DateTime<Utc>> {
+    if let Some(since) = not_before {
+        let fetched = entry.as_ref()?
+            ["fetchedAt"]
+            .as_str()
+            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+            .map(|value| value.with_timezone(&Utc))?;
+        if fetched < since { return None; }
+    }
+    blocked_reset(entry, now, model)
+}
+
+pub(crate) fn blocked_reset(entry: Option<Value>, now: DateTime<Utc>, model: Option<&str>) -> Option<DateTime<Utc>> {
     let snapshot = entry?;
     let snapshot = snapshot["snapshot"].clone();
     let mut best: Option<DateTime<Utc>> = None;
-    for limit in snapshot["limits"].as_array()? {
+    for limit in snapshot["limits"].as_array()?.iter().filter(|limit| limit_applies(limit, model)) {
         for window in [&limit["primary"], &limit["secondary"]] {
             let blocked = window["usedPercent"].as_u64().is_some_and(|used| used >= 100);
             if !blocked {
@@ -606,6 +734,17 @@ pub(crate) fn blocked_reset(entry: Option<Value>, now: DateTime<Utc>) -> Option<
     best
 }
 
+/// The failure class a provider error takes once its turn carries a usage-limit
+/// hint: `usage_limit` instead of `provider_error`, so the window can leave out
+/// a failure row beside the one limit notice.
+pub(crate) fn failure_class_for(st: &AppState, turn: &str, class: &'static str) -> &'static str {
+    if class == "provider_error" && st.db.turn_data(turn).ok().is_some_and(|data| data["hint"]["kind"] == "rateLimited") {
+        "usage_limit"
+    } else {
+        class
+    }
+}
+
 /// Record content-free recovery evidence before terminal handling. Structured
 /// adapter hints win over this fallback for process/transport failures.
 pub fn note_failure(st: &AppState, session_id: &str, turn: &str, class: &str, message: &str) {
@@ -621,7 +760,20 @@ pub fn note_failure(st: &AppState, session_id: &str, turn: &str, class: &str, me
         let _ = st.db.watchdog_interrupted(session_id);
         let _ = st.db.merge_turn_data(turn,&json!({"watchdogCrashed":true,"watchdogInterrupted":true}));
     }
-    if st.db.turn_data(turn).ok().is_some_and(|data| data["hint"].is_object()) { return; }
+    let existing = st.db.turn_data(turn).unwrap_or(Value::Null);
+    if existing["hint"].is_object() {
+        // The adapter already sent a structured hint; a usage limit with no
+        // structured reset may still carry the reset in its own sentence.
+        if existing["hint"]["kind"] == "rateLimited"
+            && existing["hint"]["retryAfterSecs"].is_null()
+            && existing["hint"]["textResetAt"].is_null()
+        {
+            if let Some(at) = retinue_agent_core::recovery::provider_reset_from_text(message, chrono::Local::now()) {
+                let _ = st.db.merge_turn_data(turn, &json!({"hint":{"textResetAt":at.to_rfc3339_opts(SecondsFormat::Millis, true)}}));
+            }
+        }
+        return;
+    }
     let value = serde_json::from_str::<Value>(message).unwrap_or_else(|_| json!({"message":message}));
     // T7 (10 December 2026): a silence timeout is not an overload signal. It was
     // mapped onto the overloaded retry, so one stuck turn was continued three
@@ -633,18 +785,29 @@ pub fn note_failure(st: &AppState, session_id: &str, turn: &str, class: &str, me
     });
     if let Some(hint) = hint {
         let seconds = retinue_agent_core::recovery::provider_retry_after(&value, Utc::now().timestamp());
-        let _ = st.db.merge_turn_data(turn, &json!({"hint":{"kind":hint.as_str(),"retryAfterSecs":seconds}}));
+        // The sentence is read only when the class is already a usage limit and
+        // no structured value exists.
+        let text_reset = if hint == retinue_agent_core::RecoveryHintKind::RateLimited && seconds.is_none() {
+            retinue_agent_core::recovery::provider_reset_from_text(message, chrono::Local::now())
+                .map(|at| at.to_rfc3339_opts(SecondsFormat::Millis, true))
+        } else {
+            None
+        };
+        let mut data = json!({"kind":hint.as_str(),"retryAfterSecs":seconds});
+        if let Some(at) = text_reset { data["textResetAt"] = json!(at); }
+        let _ = st.db.merge_turn_data(turn, &json!({"hint":data}));
     }
 }
 
 /// Called under the activation gate. Persist the queue item with consumption of
 /// the restart marker, so simultaneous warm-up/RPC calls cannot duplicate it.
 pub async fn continue_on_activation(st: &AppState, sid: &str) -> bool {
+    let reason = st.db.watchdog_continuation_reason(sid).unwrap_or("crash");
     if st.db.watchdog_enqueue(sid, false, &now_millis()).unwrap_or(false) {
         if !st.db.session_had_provider_turns(sid).unwrap_or(false) {
             let _ = st.db.set_session_recap_pending(sid,true);
         }
-        crate::team::note(st, sid, "Picking up where it left off", json!({"kind":"watchdog_continuation"})).await;
+        crate::team::note(st, sid, "Picking up where it left off", json!({"kind":"watchdog_continuation","reason":reason,"state":"running"})).await;
         crate::queue::emit_changed(st, sid).await;
         true
     } else {
@@ -687,12 +850,18 @@ async fn settle_exhausted(st: &AppState, session_id: &str) -> bool {
 }
 
 pub async fn sweep(st: &AppState) {
-    // The conversation's own `limit_auto_resume` decides, not the global
-    // experiment: the experiment only seeds a conversation when it first becomes
-    // limited. This sweep only resumes limited conversations; the non-limit
-    // continuation path (`continue_on_activation`, driven by
-    // `continuation_pending`) is separate and already ignores the experiment.
-    for id in st.db.watchdog_due_sessions(&now_millis()).unwrap_or_default() {
+    sweep_at(st, Utc::now()).await;
+}
+
+/// `sweep` with the clock given, so tests are fixed. The conversation's own
+/// choice decides, and the claim in `watchdog_enqueue` checks it again in the
+/// same transaction. At the reset the account's usage reading is re-checked
+/// when there is one, only one conversation per account tries first, and the
+/// others follow after it succeeds with a small stagger.
+pub(crate) async fn sweep_at(st: &AppState, now: DateTime<Utc>) {
+    let now_text = now.to_rfc3339_opts(SecondsFormat::Millis, true);
+    let now_ms = now.timestamp_millis();
+    for id in st.db.watchdog_due_sessions(&now_text).unwrap_or_default() {
         // The storage query already leaves out opted-out and snoozed
         // conversations. Check again here: resuming one by accident is worse than
         // one redundant read, and a change to the query must not change this.
@@ -700,17 +869,40 @@ pub async fn sweep(st: &AppState) {
             Ok((true, false)) => {}
             _ => continue,
         }
-        if crate::team::session_busy(st,&id).await { continue; }
-        let gate = crate::gate_for_session(st,&id).await;
+        if crate::team::session_busy(st, &id).await { continue; }
+        let gate = crate::gate_for_session(st, &id).await;
         let _guard = gate.lock().await;
-        if st.db.watchdog_enqueue(&id,true,&now_millis()).unwrap_or(false) {
-            crate::team::note(st,&id,"Picking up where it left off",json!({"kind":"watchdog_continuation"})).await;
-            if let Ok(summary) = st.db.session_event_summary(&id) { st.emit("session.changed",summary).await; }
-            crate::queue::emit_changed(st,&id).await;
+        // Re-check that the window is open with the account's own usage
+        // reading, when there is one: a reading that still names a blocked
+        // window moves the due time instead of trying early.
+        if let Ok(row) = st.db.session_brief(&id) {
+            if let Some(provider) = row["provider"].as_str() {
+                let account = session_account(st, &id);
+                let model = session_effective_model(st, &id);
+                let since = st.db.session_limit_since(&id).ok().flatten()
+                    .and_then(|text| DateTime::parse_from_rfc3339(&text).ok())
+                    .map(|at| at.with_timezone(&Utc));
+                if let Some(at) = blocked_for_account(st, provider, &account, model.as_deref(), now, since) {
+                    let at_text = at.to_rfc3339_opts(SecondsFormat::Millis, true);
+                    let _ = st.db.watchdog_limit_at_since(&id, Some(&at_text), false, None);
+                    if let Ok(summary) = st.db.session_event_summary(&id) { st.emit("session.changed", summary).await; }
+                    continue;
+                }
+            }
+        }
+        if !crate::spent_accounts::limit_resume_may_start(st, &id, now_ms) { continue; }
+        if st.db.watchdog_enqueue(&id, true, &now_text).unwrap_or(false) {
+            if let Ok(Some(message)) = st.db.limit_notice_set_state(&id, "resumed") {
+                st.emit("message.completed", json!({"sessionId":id,"messageId":message["id"],"role":"notice","message":message})).await;
+            }
+            crate::team::note(st, &id, "Picking up where it left off", json!({"kind":"watchdog_continuation","reason":"limit_reset","state":"running"})).await;
+            if let Ok(summary) = st.db.session_event_summary(&id) { st.emit("session.changed", summary).await; }
+            crate::queue::emit_changed(st, &id).await;
         } else {
             // The cap can be reached between the read and this claim; settling
             // is a no-op unless the session really is exhausted.
-            settle_exhausted(st,&id).await;
+            crate::spent_accounts::limit_resume_failed(st, &id);
+            settle_exhausted(st, &id).await;
         }
     }
 }
@@ -849,7 +1041,425 @@ mod tests {
                 {"primary":{"usedPercent":100,"resetsAt":at(-50).to_rfc3339()},"secondary":null}
             ]}
         });
-        assert_eq!(blocked_reset(Some(snapshot), now), Some(at(500)));
-        assert_eq!(blocked_reset(None, now), None);
+        assert_eq!(blocked_reset(Some(snapshot), now, None), Some(at(500)));
+        assert_eq!(blocked_reset(None, now, None), None);
+        // A per-model limit counts only for that model; an unknown model uses
+        // the account-wide limits alone.
+        let modeled = json!({
+            "snapshot": {"limits":[
+                {"model":"opus","primary":{"usedPercent":100,"resetsAt":at(900).to_rfc3339()},"secondary":null}
+            ]}
+        });
+        assert_eq!(blocked_reset(Some(modeled.clone()), now, Some("claude-sonnet-4-6")), None, "another model's limit does not apply");
+        assert_eq!(blocked_reset(Some(modeled.clone()), now, Some("claude-opus-4-6")), Some(at(900)));
+        assert_eq!(blocked_reset(Some(modeled), now, None), None, "an unknown model uses account-wide limits only");
+    }
+
+    fn fixed_utc(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(year, month, day, hour, minute, 0).single().unwrap()
+    }
+
+    fn limit_notices(st: &AppState, sid: &str) -> Vec<Value> {
+        st.db.session_detail(sid).unwrap()["messages"].as_array().cloned().unwrap_or_default()
+            .into_iter().filter(|message| message["meta"]["kind"] == "usage_limit").collect()
+    }
+
+    async fn fail_with_hint(st: &AppState, sid: &str, turn: &str, hint: Value, now: DateTime<Utc>) {
+        if !st.db.session_exists(sid).unwrap_or(false) {
+            st.db.create_session(sid, "rt-test", "codex", ".", "Limited").unwrap();
+        }
+        st.db.create_turn(turn, sid).unwrap();
+        st.db.merge_turn_data(turn, &json!({"hint": hint})).unwrap();
+        after_failed_turn_at(st, sid, Some(turn), now).await;
+    }
+
+    async fn fail_with_model(st: &AppState, sid: &str, provider: &str, model: Option<&str>, hint: Value, now: DateTime<Utc>) {
+        let mut fields = json!({"name": format!("Agent {sid}"), "runtimeId": "rt-test"});
+        if let Some(model) = model { fields["model"] = json!(model); }
+        let agent = st.db.agent_create(&fields).unwrap().0;
+        let agent_id = agent["id"].as_str().unwrap();
+        st.db.create_session_for_agent(sid, "rt-test", provider, ".", "Limited", Some(agent_id)).unwrap();
+        let turn = format!("t-{sid}");
+        st.db.create_turn(&turn, sid).unwrap();
+        st.db.merge_turn_data(&turn, &json!({"hint": hint})).unwrap();
+        after_failed_turn_at(st, sid, Some(&turn), now).await;
+    }
+
+    /// The best source wins in order: structured time, the provider's sentence,
+    /// the account's usage reading, then the 1-hour guessed look-again.
+    #[tokio::test]
+    async fn the_reset_comes_from_the_best_source_in_order() {
+        let now = fixed_utc(2026, 12, 28, 17, 27);
+        // Structured time.
+        let (st, _) = crate::phase2a_tests::state();
+        fail_with_hint(&st, "src-provider", "t-provider", json!({"kind":"rateLimited","retryAfterSecs":7200}), now).await;
+        let row = st.db.session_event_summary("src-provider").unwrap();
+        let notice = limit_notices(&st, "src-provider").remove(0);
+        assert_eq!(notice["meta"]["source"], "provider");
+        assert_eq!(notice["meta"]["guessed"], false);
+        assert_eq!(notice["meta"]["resetAt"], row["limitedUntil"]);
+        assert_eq!(row["limitedUntil"], (now + Duration::seconds(7200)).to_rfc3339_opts(SecondsFormat::Millis, true));
+        // The sentence's reset.
+        let (st, _) = crate::phase2a_tests::state();
+        let text_reset = fixed_utc(2026, 12, 28, 20, 47);
+        fail_with_hint(&st, "src-text", "t-text", json!({"kind":"rateLimited","textResetAt":text_reset.to_rfc3339_opts(SecondsFormat::Millis, true)}), now).await;
+        let row = st.db.session_event_summary("src-text").unwrap();
+        assert_eq!(row["limitedUntil"], text_reset.to_rfc3339_opts(SecondsFormat::Millis, true));
+        assert_eq!(limit_notices(&st, "src-text")[0]["meta"]["source"], "text");
+        // The account's own usage reading.
+        let (st, _) = crate::phase2a_tests::state();
+        let read_reset = fixed_utc(2026, 12, 28, 21, 0);
+        let snapshot = json!({"provider":"codex","limits":[{"primary":{"usedPercent":100,"resetsAt":read_reset.to_rfc3339()},"secondary":null}]});
+        st.db.save_quota_snapshot("codex", "", "rt-test", &snapshot, &now.to_rfc3339()).unwrap();
+        fail_with_hint(&st, "src-usage", "t-usage", json!({"kind":"rateLimited"}), now).await;
+        let row = st.db.session_event_summary("src-usage").unwrap();
+        assert_eq!(row["limitedUntil"], read_reset.to_rfc3339_opts(SecondsFormat::Millis, true));
+        assert_eq!(limit_notices(&st, "src-usage")[0]["meta"]["source"], "usage");
+        assert_eq!(limit_notices(&st, "src-usage")[0]["meta"]["guessed"], false);
+        // Unknown: the 1/2/4-hour look-again, marked guessed.
+        let (st, _) = crate::phase2a_tests::state();
+        fail_with_hint(&st, "src-none", "t-none", json!({"kind":"rateLimited"}), now).await;
+        let row = st.db.session_event_summary("src-none").unwrap();
+        assert_eq!(row["limitedUntil"], (now + Duration::hours(1)).to_rfc3339_opts(SecondsFormat::Millis, true));
+        assert_eq!(row["limitGuessed"], true);
+        let notice = limit_notices(&st, "src-none").remove(0);
+        assert_eq!((&notice["meta"]["source"], &notice["meta"]["guessed"], &notice["meta"]["resetAt"]), (&json!("none"), &json!(true), &row["limitedUntil"]));
+        // An expired structured window never falls back to a stale snapshot.
+        let (st, _) = crate::phase2a_tests::state();
+        let snapshot = json!({"provider":"codex","limits":[{"primary":{"usedPercent":100,"resetsAt":read_reset.to_rfc3339()},"secondary":null}]});
+        st.db.save_quota_snapshot("codex", "", "rt-test", &snapshot, &now.to_rfc3339()).unwrap();
+        fail_with_hint(&st, "src-expired", "t-expired", json!({"kind":"rateLimited","retryAfterSecs":-5}), now).await;
+        assert!(st.db.session_event_summary("src-expired").unwrap()["limitedUntil"].is_null());
+        assert_eq!(limit_notices(&st, "src-expired")[0]["meta"]["source"], "provider");
+    }
+
+    /// Two limited turns in one window update the same notice row: one notice,
+    /// its attempts counted, no second notice after the automatic resume fails
+    /// straight into the same limit.
+    #[tokio::test]
+    async fn two_limited_turns_in_one_window_keep_one_notice() {
+        let (st, _) = crate::phase2a_tests::state();
+        let now = fixed_utc(2026, 12, 28, 17, 27);
+        fail_with_hint(&st, "one-notice", "t-one", json!({"kind":"rateLimited","retryAfterSecs":3600}), now).await;
+        let first = limit_notices(&st, "one-notice").remove(0);
+        assert_eq!(first["content"], "Usage limit reached. It continues when the limit resets.");
+        assert_eq!((&first["meta"]["attempts"], &first["meta"]["state"]), (&json!(1), &json!("waiting")));
+        sweep_at(&st, now + Duration::seconds(3601)).await;
+        assert_eq!(st.db.queue_list("one-notice").unwrap().len(), 1, "the automatic resume is queued");
+        let resumed = limit_notices(&st, "one-notice").remove(0);
+        assert_eq!((&resumed["id"], &resumed["meta"]["state"]), (&first["id"], &json!("resumed")));
+        // The resumed turn runs straight into the same limit.
+        fail_with_hint(&st, "one-notice", "t-two", json!({"kind":"rateLimited","retryAfterSecs":0}), now + Duration::seconds(3602)).await;
+        let notices = limit_notices(&st, "one-notice");
+        assert_eq!(notices.len(), 1, "still one notice: {notices:?}");
+        assert_eq!(notices[0]["id"], first["id"]);
+        assert_eq!((&notices[0]["meta"]["attempts"], &notices[0]["meta"]["state"]), (&json!(2), &json!("waiting")));
+        assert!(notices[0]["content"].as_str().unwrap().chars().all(|ch| !ch.is_ascii_digit()), "no timestamp in the notice text");
+    }
+
+    #[tokio::test]
+    async fn one_reset_resumes_once_even_after_sleeping_through_it() {
+        let (st, _) = crate::phase2a_tests::state();
+        let now = fixed_utc(2026, 12, 28, 17, 27);
+        fail_with_hint(&st, "slept", "t-slept", json!({"kind":"rateLimited","retryAfterSecs":60}), now).await;
+        let woke = now + Duration::hours(6);
+        sweep_at(&st, woke).await;
+        assert_eq!(st.db.queue_list("slept").unwrap().len(), 1, "once on wake");
+        sweep_at(&st, woke + Duration::seconds(1)).await;
+        sweep_at(&st, woke + Duration::seconds(2)).await;
+        assert_eq!(st.db.queue_list("slept").unwrap().len(), 1, "one reset gives one resume");
+        assert_eq!(limit_notices(&st, "slept")[0]["meta"]["state"], "resumed");
+    }
+
+    #[tokio::test]
+    async fn the_reset_rechecks_the_accounts_usage_reading_first() {
+        let (st, _) = crate::phase2a_tests::state();
+        let now = fixed_utc(2026, 12, 28, 17, 27);
+        fail_with_hint(&st, "reread", "t-reread", json!({"kind":"rateLimited","retryAfterSecs":60}), now).await;
+        let later = now + Duration::hours(2);
+        let reading = json!({"provider":"codex","limits":[{"primary":{"usedPercent":100,"resetsAt":later.to_rfc3339()},"secondary":null}]});
+        st.db.save_quota_snapshot("codex", "", "rt-test", &reading, &now.to_rfc3339()).unwrap();
+        sweep_at(&st, now + Duration::seconds(61)).await;
+        assert!(st.db.queue_list("reread").unwrap().is_empty(), "the reading says the window is still blocked");
+        assert_eq!(st.db.session_event_summary("reread").unwrap()["limitedUntil"], later.to_rfc3339_opts(SecondsFormat::Millis, true));
+        let open = json!({"provider":"codex","limits":[{"primary":{"usedPercent":5,"resetsAt":later.to_rfc3339()},"secondary":null}]});
+        st.db.save_quota_snapshot("codex", "", "rt-test", &open, &later.to_rfc3339()).unwrap();
+        sweep_at(&st, later + Duration::seconds(1)).await;
+        assert_eq!(st.db.queue_list("reread").unwrap().len(), 1, "once the reading says the window opened");
+    }
+
+    #[tokio::test]
+    async fn a_per_model_limit_never_moves_another_models_conversation() {
+        let now = fixed_utc(2026, 12, 29, 10, 0);
+        let session_reset = now + Duration::hours(2);
+        let opus_reset = now + Duration::days(4);
+        let reading = json!({"provider":"claude","limits":[
+            {"label":"Claude Code","primary":{"usedPercent":100,"resetsAt":session_reset.to_rfc3339()},"secondary":{"usedPercent":10,"resetsAt":opus_reset.to_rfc3339()}},
+            {"label":"Claude Opus","model":"opus","primary":{"usedPercent":100,"resetsAt":opus_reset.to_rfc3339()},"secondary":null}
+        ]});
+        let (st, _) = crate::phase2a_tests::state();
+        for (sid, model) in [
+            ("sonnet-conv", Some("claude-sonnet-4-6")),
+            ("opus-conv", Some("claude-opus-4-6")),
+        ] {
+            fail_with_model(&st, sid, "claude", model, json!({"kind":"rateLimited","retryAfterSecs":7200}), now).await;
+        }
+        st.db.save_quota_snapshot("claude", "", "rt-test", &reading, &now.to_rfc3339()).unwrap();
+        sweep_at(&st, session_reset + Duration::seconds(1)).await;
+        assert_eq!(st.db.queue_list("sonnet-conv").unwrap().len(), 1, "the Sonnet conversation resumes at the session reset");
+        assert!(st.db.queue_list("opus-conv").unwrap().is_empty(), "the Opus conversation waits for its own weekly reset");
+        assert_eq!(
+            st.db.session_event_summary("opus-conv").unwrap()["limitedUntil"],
+            opus_reset.to_rfc3339_opts(SecondsFormat::Millis, true)
+        );
+        // The Opus weekly window opens: the Opus conversation resumes at its own reset.
+        let opened = json!({"provider":"claude","limits":[
+            {"label":"Claude Code","primary":{"usedPercent":100,"resetsAt":session_reset.to_rfc3339()},"secondary":{"usedPercent":10,"resetsAt":opus_reset.to_rfc3339()}},
+            {"label":"Claude Opus","model":"opus","primary":{"usedPercent":5,"resetsAt":opus_reset.to_rfc3339()},"secondary":null}
+        ]});
+        st.db.save_quota_snapshot("claude", "", "rt-test", &opened, &opus_reset.to_rfc3339()).unwrap();
+        sweep_at(&st, opus_reset + Duration::seconds(1)).await;
+        assert_eq!(st.db.queue_list("opus-conv").unwrap().len(), 1, "the Opus conversation resumes once its weekly window opens");
+        // An unknown model uses the account-wide limit alone.
+        let (st, _) = crate::phase2a_tests::state();
+        fail_with_model(&st, "unknown-model", "claude", None, json!({"kind":"rateLimited","retryAfterSecs":7200}), now).await;
+        st.db.save_quota_snapshot("claude", "", "rt-test", &reading, &now.to_rfc3339()).unwrap();
+        sweep_at(&st, session_reset + Duration::seconds(1)).await;
+        assert_eq!(st.db.queue_list("unknown-model").unwrap().len(), 1, "an unknown model uses the account-wide limit only");
+    }
+
+    #[tokio::test]
+    async fn an_account_weekly_limit_makes_every_model_wait() {
+        let now = fixed_utc(2026, 12, 29, 10, 0);
+        let session_reset = now + Duration::hours(2);
+        let weekly_reset = now + Duration::days(5);
+        let (st, _) = crate::phase2a_tests::state();
+        for (sid, model) in [
+            ("sonnet-weekly", Some("claude-sonnet-4-6")),
+            ("opus-weekly", Some("claude-opus-4-6")),
+        ] {
+            fail_with_model(&st, sid, "claude", model, json!({"kind":"rateLimited","retryAfterSecs":7200}), now).await;
+        }
+        let reading = json!({"provider":"claude","limits":[
+            {"label":"Claude Code","primary":{"usedPercent":100,"resetsAt":session_reset.to_rfc3339()},"secondary":{"usedPercent":100,"resetsAt":weekly_reset.to_rfc3339()}}
+        ]});
+        st.db.save_quota_snapshot("claude", "", "rt-test", &reading, &now.to_rfc3339()).unwrap();
+        sweep_at(&st, session_reset + Duration::seconds(1)).await;
+        for sid in ["sonnet-weekly", "opus-weekly"] {
+            assert!(st.db.queue_list(sid).unwrap().is_empty(), "{sid} waits for the account-wide weekly reset");
+            assert_eq!(
+                st.db.session_event_summary(sid).unwrap()["limitedUntil"],
+                weekly_reset.to_rfc3339_opts(SecondsFormat::Millis, true),
+                "{sid}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reading_fetched_before_the_limit_began_never_moves_the_due_time() {
+        let now = fixed_utc(2026, 12, 29, 10, 0);
+        let due = now + Duration::hours(2);
+        let (st, _) = crate::phase2a_tests::state();
+        fail_with_hint(&st, "old-reading", "t-old-reading", json!({"kind":"rateLimited","retryAfterSecs":7200}), now).await;
+        let old_reading = json!({"provider":"codex","limits":[{"primary":{"usedPercent":100,"resetsAt":(now + Duration::hours(5)).to_rfc3339()},"secondary":null}]});
+        st.db.save_quota_snapshot("codex", "", "rt-test", &old_reading, &(now - Duration::minutes(5)).to_rfc3339()).unwrap();
+        sweep_at(&st, due + Duration::seconds(1)).await;
+        assert_eq!(st.db.queue_list("old-reading").unwrap().len(), 1, "a reading fetched before the limit began does not hold it back");
+    }
+
+    #[tokio::test]
+    async fn one_conversation_of_an_account_resumes_first_and_the_rest_after_it_succeeds() {
+        let (st, _) = crate::phase2a_tests::state();
+        let now = fixed_utc(2026, 12, 28, 17, 27);
+        for sid in ["acct-a", "acct-b", "acct-c"] {
+            fail_with_hint(&st, sid, &format!("t-{sid}"), json!({"kind":"rateLimited","retryAfterSecs":60}), now).await;
+        }
+        let due = now + Duration::seconds(61);
+        sweep_at(&st, due).await;
+        let queued = |sid: &str| st.db.queue_list(sid).unwrap().len();
+        let leaders: Vec<&str> = ["acct-a", "acct-b", "acct-c"].into_iter().filter(|sid| queued(sid) == 1).collect();
+        assert_eq!(leaders.len(), 1, "one first: {leaders:?}");
+        let leader = leaders[0].to_owned();
+        sweep_at(&st, due + Duration::seconds(30)).await;
+        let queued_count: usize = ["acct-a", "acct-b", "acct-c"].iter().map(|sid| queued(sid)).sum();
+        assert_eq!(queued_count, 1, "the rest wait while the first tries");
+        // It succeeds; the others follow with a small stagger, not all at once.
+        crate::spent_accounts::note_working(&st, &leader);
+        sweep_at(&st, Utc::now() + Duration::seconds(10)).await;
+        for sid in ["acct-a", "acct-b", "acct-c"] { assert_eq!(queued(sid), 1, "{sid} resumes after the first succeeded"); }
+    }
+
+    #[tokio::test]
+    async fn the_owners_choice_survives_a_new_episode_and_a_restart_and_beats_the_reset() {
+        let dir = std::env::temp_dir().join(format!("retinue-limit-choice-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("retinue.db");
+        let sid = "sticky-limit";
+        let future = fixed_utc(2030, 1, 1, 0, 0);
+        {
+            let (st, _) = crate::phase2a_tests::state_with(retinue_storage::Storage::open(&path).unwrap());
+            st.db.create_session(sid, "rt-test", "codex", ".", "Sticky").unwrap();
+            st.db.watchdog_limit_at(sid, Some(&future.to_rfc3339_opts(SecondsFormat::Millis, true)), false).unwrap();
+            assert!(st.db.session_limit_flags(sid).unwrap().0, "the global switch seeds the first episode");
+            let off = crate::dispatch(&st, "session.limit.resume", json!({"sessionId":sid,"autoResume":false})).await.unwrap();
+            assert_eq!((&off["limitAutoResume"], &off["limitAutoResumeChoice"]), (&json!(false), &json!(false)));
+            // A new episode keeps the owner's choice instead of re-seeding it.
+            let next = fixed_utc(2030, 2, 1, 0, 0).to_rfc3339_opts(SecondsFormat::Millis, true);
+            st.db.watchdog_limit_at(sid, Some(&next), false).unwrap();
+            assert!(!st.db.session_limit_flags(sid).unwrap().0, "kept across a new episode");
+        }
+        // A restart reads the same sticky choice back.
+        let (st, _) = crate::phase2a_tests::state_with(retinue_storage::Storage::open(&path).unwrap());
+        let row = st.db.session_event_summary(sid).unwrap();
+        assert_eq!((&row["limitAutoResume"], &row["limitAutoResumeChoice"]), (&json!(false), &json!(false)));
+        // Switching off one second before the reset wins over the due sweep.
+        let past = fixed_utc(2020, 1, 1, 0, 0);
+        st.db.watchdog_limit_at(sid, Some(&past.to_rfc3339_opts(SecondsFormat::Millis, true)), false).unwrap();
+        sweep_at(&st, fixed_utc(2026, 12, 28, 17, 27)).await;
+        assert!(st.db.queue_list(sid).unwrap().is_empty(), "the owner's off beats the due sweep");
+        // The owner turns it on for this conversation only, while the global switch is off; null follows the global again.
+        st.db.set_setting("experimental.resumeAfterUsageLimits", &json!(false)).unwrap();
+        let on = crate::dispatch(&st, "session.limit.resume", json!({"sessionId":sid,"autoResume":true})).await.unwrap();
+        assert_eq!((&on["limitAutoResume"], &on["limitAutoResumeChoice"]), (&json!(true), &json!(true)));
+        sweep_at(&st, fixed_utc(2026, 12, 28, 17, 27)).await;
+        assert_eq!(st.db.queue_list(sid).unwrap().len(), 1, "turning it on applies to this conversation alone");
+        let following = crate::dispatch(&st, "session.limit.resume", json!({"sessionId":sid,"autoResume":null})).await.unwrap();
+        assert_eq!((&following["limitAutoResume"], &following["limitAutoResumeChoice"]), (&json!(false), &Value::Null));
+        drop(st);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    struct QuotaReply {
+        calls: std::sync::atomic::AtomicUsize,
+        reply: Value,
+    }
+
+    #[async_trait::async_trait]
+    impl retinue_agent_core::AgentAdapter for QuotaReply {
+        async fn probe(&self, _: &retinue_agent_core::RuntimeSpec) -> Result<retinue_agent_core::ProbeResult, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+        async fn new_session(&self, _: &retinue_agent_core::RuntimeSpec, _: retinue_agent_core::NewSessionRequest, _: retinue_agent_core::EventSender) -> Result<retinue_agent_core::SessionHandle, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+        async fn resume_session(&self, _: &retinue_agent_core::RuntimeSpec, _: retinue_agent_core::ResumeSessionRequest, _: retinue_agent_core::EventSender) -> Result<retinue_agent_core::SessionHandle, retinue_agent_core::AdapterError> { Err(retinue_agent_core::AdapterError::Unsupported("test".into())) }
+        async fn prompt(&self, _: &retinue_agent_core::SessionHandle, _: retinue_agent_core::PromptRequest) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+        async fn cancel(&self, _: &retinue_agent_core::SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+        async fn reply_permission(&self, _: &str, _: &str) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+        async fn close_session(&self, _: &retinue_agent_core::SessionHandle) -> Result<(), retinue_agent_core::AdapterError> { Ok(()) }
+        async fn read_account_quota(&self, _: &retinue_agent_core::RuntimeSpec, _: &[(String, String)]) -> Result<Value, retinue_agent_core::AdapterError> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(self.reply.clone())
+        }
+    }
+
+    /// A fresh reading whose blocked window already passed is refreshed once,
+    /// before the guessed look-again; one refresh per decision at most.
+    #[tokio::test]
+    async fn an_expired_blocked_reading_is_refreshed_once_before_guessing() {
+        let now = fixed_utc(2026, 12, 28, 17, 27);
+        let expired = json!({"provider":"codex","limits":[{"primary":{"usedPercent":100,"resetsAt":(now - Duration::seconds(60)).to_rfc3339()},"secondary":null}]});
+        let open_reply = json!({"rateLimits":{"primary":{"usedPercent":5,"windowDurationMins":300}}});
+        for (reply, expected_source, expected_reset) in [
+            (open_reply.clone(), "none", now + Duration::hours(1)),
+            (json!({"rateLimits":{"primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":(now + Duration::hours(2)).timestamp()}}}), "usage", now + Duration::hours(2)),
+        ] {
+            let (mut st, _) = crate::phase2a_tests::state();
+            crate::phase2a_tests::online_rt_test(&mut st).await;
+            let adapter = std::sync::Arc::new(QuotaReply { calls: Default::default(), reply });
+            st.adapters = std::sync::Arc::new(crate::Adapters { acp: st.adapters.acp.clone(), codex: adapter.clone(), claude: st.adapters.claude.clone() });
+            st.db.create_session("expired-read", "rt-test", "codex", ".", "Limited").unwrap();
+            st.db.save_quota_snapshot("codex", "", "rt-test", &expired, &now.to_rfc3339()).unwrap();
+            st.db.create_turn("t-expired", "expired-read").unwrap();
+            st.db.merge_turn_data("t-expired", &json!({"hint":{"kind":"rateLimited"}})).unwrap();
+            after_failed_turn_at(&st, "expired-read", Some("t-expired"), now).await;
+            let notice = limit_notices(&st, "expired-read").remove(0);
+            assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 1, "one refresh per decision");
+            assert_eq!(notice["meta"]["source"], expected_source);
+            assert_eq!(st.db.session_event_summary("expired-read").unwrap()["limitedUntil"], expected_reset.to_rfc3339_opts(SecondsFormat::Millis, true));
+        }
+        // A fresh reading with a future blocked window is used without any refresh.
+        let (mut st, _) = crate::phase2a_tests::state();
+        crate::phase2a_tests::online_rt_test(&mut st).await;
+        let adapter = std::sync::Arc::new(QuotaReply { calls: Default::default(), reply: open_reply });
+        st.adapters = std::sync::Arc::new(crate::Adapters { acp: st.adapters.acp.clone(), codex: adapter.clone(), claude: st.adapters.claude.clone() });
+        let future = json!({"provider":"codex","limits":[{"primary":{"usedPercent":100,"resetsAt":(now + Duration::hours(3)).to_rfc3339()},"secondary":null}]});
+        st.db.create_session("future-read", "rt-test", "codex", ".", "Limited").unwrap();
+        st.db.save_quota_snapshot("codex", "", "rt-test", &future, &now.to_rfc3339()).unwrap();
+        st.db.create_turn("t-future", "future-read").unwrap();
+        st.db.merge_turn_data("t-future", &json!({"hint":{"kind":"rateLimited"}})).unwrap();
+        after_failed_turn_at(&st, "future-read", Some("t-future"), now).await;
+        assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::SeqCst), 0, "a known future reset needs no refresh");
+        assert_eq!(limit_notices(&st, "future-read")[0]["meta"]["source"], "usage");
+    }
+
+    #[tokio::test]
+    async fn a_usage_limit_failed_turn_has_its_own_failure_class() {
+        let (st, _) = crate::phase2a_tests::state();
+        st.db.create_session("class-session", "rt-test", "codex", ".", "Class").unwrap();
+        st.db.create_turn("class-turn", "class-session").unwrap();
+        st.db.merge_turn_data("class-turn", &json!({"hint":{"kind":"rateLimited"}})).unwrap();
+        assert_eq!(failure_class_for(&st, "class-turn", "provider_error"), "usage_limit");
+        assert_eq!(failure_class_for(&st, "class-turn", "unauthenticated"), "unauthenticated", "other classes are kept");
+        st.db.create_turn("class-turn-2", "class-session").unwrap();
+        st.db.merge_turn_data("class-turn-2", &json!({"hint":{"kind":"overloaded"}})).unwrap();
+        assert_eq!(failure_class_for(&st, "class-turn-2", "provider_error"), "provider_error");
+    }
+
+    #[tokio::test]
+    async fn the_first_snapshot_carries_the_stored_usage_readings() {
+        let (st, _) = crate::phase2a_tests::state();
+        let reading = json!({"provider":"codex","windows":[]});
+        st.db.save_quota_snapshot("codex", "", "rt-test", &reading, "2026-12-28T17:27:00.000Z").unwrap();
+        let snapshot = crate::dispatch(&st, "app.snapshot", json!({})).await.unwrap();
+        assert_eq!(snapshot["quotas"][0]["provider"], "codex");
+        assert_eq!(snapshot["quotas"][0]["fetchedAt"], "2026-12-28T17:27:00.000Z");
+    }
+
+    /// No notice text in the daemon holds an ISO timestamp: the scan reads
+    /// every production `team::note(` call and refuses timestamp formatting
+    /// inside it (the window draws times from structured meta instead).
+    #[test]
+    fn no_notice_text_holds_an_iso_timestamp() {
+        fn collect(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            let Ok(entries) = std::fs::read_dir(dir) else { return; };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    collect(&path, out);
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+                    if !name.contains("test") { out.push(path); }
+                }
+            }
+        }
+        fn has_iso(text: &str) -> bool {
+            let bytes = text.as_bytes();
+            bytes.windows(11).any(|window| {
+                window[0..4].iter().all(u8::is_ascii_digit)
+                    && window[4] == b'-'
+                    && window[5..7].iter().all(u8::is_ascii_digit)
+                    && window[7] == b'-'
+                    && window[8..10].iter().all(u8::is_ascii_digit)
+                    && window[10] == b'T'
+            })
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        collect(&root, &mut files);
+        let mut offenders = Vec::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            let production = text.split("#[cfg(test)]").next().unwrap_or("");
+            for anchor in ["team::note(", "limit_notice_upsert("] {
+                let mut rest = production;
+                while let Some(at) = rest.find(anchor) {
+                    let after = &rest[at + anchor.len()..];
+                    let snippet = after.split(").await").next().unwrap_or(after);
+                    let bounded: String = snippet.chars().take(700).collect();
+                    if bounded.contains("to_rfc3339") || bounded.contains("now_rfc3339") || bounded.contains("%Y-") || bounded.contains("%H:%M") || has_iso(&bounded) {
+                        offenders.push(format!("{}: {}", file.display(), bounded.chars().take(160).collect::<String>()));
+                    }
+                    rest = after;
+                }
+            }
+        }
+        assert!(offenders.is_empty(), "notice text carries a timestamp: {offenders:?}");
     }
 }

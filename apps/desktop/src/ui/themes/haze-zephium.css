@@ -251,7 +251,6 @@
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .sidebar { border-right: 0; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .conversation-crumb { border-left-color: transparent; }
 :root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .composer-box { border: 0; border-radius: var(--r-4); background: var(--z-surface); box-shadow: var(--z-shine-top); }
-:root[data-style="haze"]:not(.companion-surface):not(.dictation-surface) .turn-plan { border: 0; border-radius: var(--r-3); background: var(--z-surface); }
 
 /* ── Settings as a full window: the column becomes the settings list, the page pane holds the page ── */
 .settings-nav-title { display: none; }

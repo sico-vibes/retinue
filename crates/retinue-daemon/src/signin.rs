@@ -687,7 +687,10 @@ async fn run(flow: Arc<Flow>, running: Running) {
                 flow.set_phase("succeeded", None).await;
                 match flow.account.as_deref() {
                     Some(account) => crate::accounts::refresh_after_sign_in(&flow.st, account).await,
-                    None => remember_signed_in(&flow.st, flow.provider).await,
+                    None => {
+                        remember_signed_in(&flow.st, flow.provider).await;
+                        crate::quota_poll::poll_after_sign_in(&flow.st, flow.provider, "").await;
+                    }
                 }
             } else {
                 flow.set_phase("failed", Some("not_signed_in")).await;

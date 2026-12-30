@@ -1,8 +1,8 @@
 // Something Retinue tried in this conversation did not work (A-32). Ordinary notices stay grey; this one
 // says it in ink with a red mark, and keeps what the tool printed behind "Show output".
-import { useId, useState } from 'react'
-import { AlertCircle } from 'lucide-react'
-import './failedNotice.css'
+import { useState } from 'react'
+import { Terminal } from 'lucide-react'
+import { ProblemLine } from './ProblemLine'
 
 /** The sentence, and the output it was built from when the notice carries one. */
 export function failedNoticeParts(text: string, meta: unknown): { line: string; output: string | null } | null {
@@ -15,9 +15,7 @@ export function failedNoticeParts(text: string, meta: unknown): { line: string; 
 
 export function FailedNotice({ id, line, output }: { id?: string; line: string; output: string | null }) {
   const [open, setOpen] = useState(false)
-  const outputId = useId()
-  return <div id={id} className="failed-notice">
-    <p><AlertCircle size={14} aria-hidden="true" /><span>{line}</span>{output && <button type="button" className="failed-notice-link" aria-expanded={open} aria-controls={outputId} onClick={() => setOpen(!open)}>{open ? 'Hide output' : 'Show output'}</button>}</p>
-    {output && open && <pre id={outputId}>{output}</pre>}
-  </div>
+  return <ProblemLine id={id} className="failure-line" text={line} actions={output ? [{ key: 'output', label: open ? 'Hide output' : 'Show output', icon: Terminal, expanded: open, onClick: () => setOpen(!open) }] : []}>
+    {output && open && <pre>{output}</pre>}
+  </ProblemLine>
 }

@@ -229,6 +229,7 @@ const SCENES: Record<string, () => Scene> = {
   ] }),
   activity: () => ({ title: 'Every kind of step', messages: [user('Run everything.'), bot('Done. Here is every kind of step I took.')], tools: [
     tool('s-cmd-ok', 'commandExecution', 'npm test -- invoice', 'completed', { command: 'npm test -- invoice', output: ' PASS  tests/invoice.test.ts\n Tests: 14 passed', exitCode: 0 }),
+    { ...tool('s-cmd-cleared', 'commandExecution', 'npm run build', 'completed', { command: 'npm run build', exitCode: 0 }), outputRemoved: true, outputBytes: 184_000 },
     tool('s-cmd-fail', 'commandExecution', 'cargo clippy', 'failed', { command: 'cargo clippy -- -D warnings', output: 'error: unused variable: `total`\n  --> src/parser.rs:12:9', exitCode: 101 }),
     tool('s-cmd-run', 'commandExecution', 'npm run build', 'running', { command: 'npm run build', output: 'vite v8.0.3 building for production...\ntransforming (412) src/ui/App.tsx' }),
     tool('s-cmd-long', 'commandExecution', 'A long command', 'completed', { command: `node scripts/${'long-path/'.repeat(30)}run.mjs --flag`, output: Array.from({ length: 200 }, (_, index) => `output line ${index + 1}`).join('\n'), exitCode: 0 }),
@@ -266,6 +267,7 @@ const SCENES: Record<string, () => Scene> = {
   'turn-failed-before-reply': () => ({ title: 'Failed before replying', state: 'error', messages: [user('Run the tests.'), say('error', 'The turn could not be completed.\noperation timed out', { kind: 'error' })] }),
   'turn-failed': () => ({ title: 'Failed after replying', state: 'error', messages: [user('Run the tests.'), bot('Starting now.')], session: { turns: [{ id: 'scene-turn', state: 'error', failureClass: 'process_exited', failureMessage: 'The coding agent stopped unexpectedly.', completedAt: ago(5) }] } }),
   // 14 December 2026: the failure card with what Retinue did (a retry declined, the message received) and the step.
+  'turn-failed-long': () => ({ title: 'Failed, with a long reason', state: 'error', messages: [user('Run the tests.'), bot('Starting now.')], session: { turns: [{ id: 'scene-turn', state: 'error', failureClass: 'config_unsupported', problem: { code: 'config_unsupported', line: 'Codex does not accept the setting model_reasoning_summary in this version, so the turn could not start. Update Codex, or remove the setting and send the message again.', actions: ['update_agent', 'open_settings'], retryable: false, healing: null }, completedAt: ago(5) }] } }),
   'turn-failed-recovery': () => ({ title: 'Failed, with what Retinue did', state: 'error', messages: [user('Run the tests.'), bot('Starting now.')], session: { turns: [{ id: 'scene-turn', state: 'error', failureClass: 'provider_error', failureMessage: 'The coding agent stopped unexpectedly.', step: 'thread/resume', delivery: 'acknowledged', attempt: 3, retryDecision: { decision: 'decline', reason: 'max_attempts' }, completedAt: ago(5) }] } }),
   'turn-stalled': () => ({ title: 'Stopped after going silent', state: 'error', messages: [user('Run the tests.'), bot('Starting now.')], session: { turns: [{ id: 'scene-turn', state: 'error', failureClass: 'timeout', failureMessage: 'The provider stopped making progress before the turn completed.', completedAt: ago(5) }] } }),
   'turn-cancelled': () => ({ title: 'Cancelled before replying', state: 'idle', messages: [user('Run the tests.')], session: { turns: [{ id: 'scene-turn', state: 'cancelled', failureClass: 'cancelled', completedAt: ago(5) }] } }),
@@ -413,13 +415,26 @@ const SCENES: Record<string, () => Scene> = {
   ], session: { turns: [{ id: 'scene-turn', state: 'working', createdAt: ago(1) }] }, permissions: [
     { id: 'scene-step-permission', title: 'Edit a file', kind: 'edit', detail: 'Codex wants to change src/lib/runs.ts.', choices: ['allow_once', 'allow_session', 'deny'], rememberable: true, rememberLabel: 'Edit files in this project' },
   ] }),
-  // The running turn's plan, pinned above the composer: cells, "Current step · 3 of 5", and the list on a click.
-  'plan-pinned': () => ({ title: 'Plan above the composer', state: 'working', messages: [
+  // A running turn with a task list: the working line carries both.
+  'plan-pinned': () => ({ title: 'A task list while it works', state: 'working', messages: [
     user('Add cursor pagination to the runs list.'),
   ], tools: [
     tool('pp1', 'read', 'Read src/lib/runs.ts', 'completed', { path: 'src/lib/runs.ts' }, { startedAt: STEP_AT(0), completedAt: STEP_AT(200) }),
     tool('pp2', 'edit', 'Edited src/lib/runs.ts', 'running', { path: 'src/lib/runs.ts' }, { startedAt: new Date(Date.now() - 4_000).toISOString() }),
   ], session: { turns: [{ id: 'scene-turn', state: 'working', createdAt: ago(1), plan: { items: [
+    { text: 'Read how the runs list loads', status: 'completed' },
+    { text: 'Add a cursor to getRuns', status: 'completed' },
+    { text: 'Load 20 at a time with Load more', status: 'in_progress' },
+    { text: 'Test the empty and last pages', status: 'pending' },
+    { text: 'Open a draft pull request', status: 'pending' },
+  ] } }] } }),
+  // The same list once the turn was stopped with steps left: one still line.
+  'plan-settled': () => ({ title: 'A task list after the turn', state: 'idle', messages: [
+    user('Add cursor pagination to the runs list.'),
+  ], tools: [
+    tool('ps1', 'read', 'Read src/lib/runs.ts', 'completed', { path: 'src/lib/runs.ts' }, { startedAt: STEP_AT(0), completedAt: STEP_AT(200) }),
+    tool('ps2', 'edit', 'Edited src/lib/runs.ts', 'completed', { path: 'src/lib/runs.ts' }, { startedAt: STEP_AT(200), completedAt: STEP_AT(400) }),
+  ], session: { turns: [{ id: 'scene-turn', state: 'completed', createdAt: ago(1), completedAt: ago(0), plan: { items: [
     { text: 'Read how the runs list loads', status: 'completed' },
     { text: 'Add a cursor to getRuns', status: 'completed' },
     { text: 'Load 20 at a time with Load more', status: 'in_progress' },
@@ -468,7 +483,8 @@ const SCENES: Record<string, () => Scene> = {
     { id: 'q1', kind: 'user', text: 'Use the staging database, not production.' },
     { id: 'q2', kind: 'user', text: 'After that, run the whole suite.' },
   ] }),
-  'limited-controls': () => ({ title: 'At the usage limit', state: 'limited', messages: [user('Keep going.'), notice("Limited until 14:00. I'll pick up when the window opens.", { kind: 'usage_limit' })], session: { provider: 'claude', limitedUntil: new Date(Date.now() + 2 * 3_600_000).toISOString(), limitAutoResume: true } }),
+  'limited-controls': () => ({ title: 'At the usage limit', state: 'limited', messages: [user('Keep going.'), notice('The usage limit was reached.', { kind: 'usage_limit', resetAt: new Date(Date.now() + 2 * 3_600_000).toISOString(), state: 'waiting' })], session: { provider: 'claude', limitedUntil: new Date(Date.now() + 2 * 3_600_000).toISOString(), limitAutoResume: true } }),
+  'limited-guessed': () => ({ title: 'At a usage limit with no reset time', state: 'limited', messages: [user('Keep going.')], session: { provider: 'antigravity', limitedUntil: new Date(Date.now() + 15 * 60_000).toISOString(), limitGuessed: true, limitAutoResume: true } }),
   servers: () => ({ title: 'Started a dev server', state: 'working', messages: [user('Start the site so I can look at it.'), bot('It is running on port 5173.')], servers: [
     { port: 5173, url: 'http://127.0.0.1:5173/', pid: 4242, process: 'node.exe', answeredHtml: true },
     { port: 8787, url: 'http://127.0.0.1:8787/', pid: 4250, process: 'node.exe', answeredHtml: false },

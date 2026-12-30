@@ -44,6 +44,13 @@
       "params": null
     },
     {
+      "method": "session.read",
+      "class": "read",
+      "minTier": "viewer",
+      "why": "Reads a conversation compactly: answers, outline, one turn or the old item page; redacted like every read.",
+      "params": null
+    },
+    {
       "method": "tool.detail",
       "class": "never",
       "minTier": null,
@@ -818,6 +825,13 @@
       "class": "chat",
       "minTier": "chat",
       "why": "Cancels a pending automatic retry.",
+      "params": null
+    },
+    {
+      "method": "turn.dismiss",
+      "class": "chat",
+      "minTier": "chat",
+      "why": "Marks or unmarks a failed or cancelled turn as dismissed in the conversation view.",
       "params": null
     },
     {
@@ -2242,6 +2256,13 @@
       "params": null
     },
     {
+      "method": "machine.read",
+      "class": "linked",
+      "minTier": "viewer",
+      "why": "One conversation on a linked machine through its compact reader; the other machine's gateway redacts it and decides the tier.",
+      "params": null
+    },
+    {
       "method": "machine.start",
       "class": "linked",
       "minTier": "chat",
@@ -2421,6 +2442,13 @@
       "class": "never",
       "minTier": null,
       "why": "Compacting rewrites the host's database file and needs its own size free on that disk: only the owner, sitting at that computer, may start it.",
+      "params": null
+    },
+    {
+      "method": "storage.toolOutput.preview",
+      "class": "never",
+      "minTier": null,
+      "why": "Counts of this computer's stored tool output are the owner's at the computer, like storage.maintenance.",
       "params": null
     },
     {

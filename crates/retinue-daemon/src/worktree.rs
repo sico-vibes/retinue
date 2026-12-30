@@ -60,7 +60,7 @@ impl Worktree {
 pub(crate) fn left_out_text(record: &serde_json::Value) -> Option<String> {
     let count = record["leftOut"].as_u64()?;
     let changes = if count == 1 { "1 uncommitted change in the project is".to_owned() } else { format!("{count} uncommitted changes in the project are") };
-    Some(format!("This copy starts from the last commit, so {changes} not in it."))
+    Some(format!("This copy was made from a commit of the project, so {changes} not in it."))
 }
 
 /// A path in one native form: backslashes on Windows, unchanged elsewhere.

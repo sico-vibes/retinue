@@ -37,6 +37,12 @@
       "why": "Reads one conversation and its history."
     },
     {
+      "method": "session.read",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "Reads a conversation compactly: answers, outline, one turn or the old item page."
+    },
+    {
       "method": "tool.detail",
       "status": "allowed",
       "level": "viewer",
@@ -719,6 +725,12 @@
       "status": "allowed",
       "level": "chat",
       "why": "Cancels a pending automatic retry."
+    },
+    {
+      "method": "turn.dismiss",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Marks or unmarks a failed or cancelled turn as dismissed in the conversation view."
     },
     {
       "method": "session.resume",
@@ -1976,6 +1988,12 @@
       "why": "One conversation on a linked machine, as that machine's gateway redacts it."
     },
     {
+      "method": "machine.read",
+      "status": "allowed",
+      "level": "viewer",
+      "why": "One conversation on a linked machine through its compact reader."
+    },
+    {
       "method": "machine.start",
       "status": "allowed",
       "level": "chat",
@@ -2134,6 +2152,12 @@
       "status": "allowed",
       "level": "owner",
       "why": "Compacts this computer's database file."
+    },
+    {
+      "method": "storage.toolOutput.preview",
+      "status": "allowed",
+      "level": "owner",
+      "why": "Counts what clearing old tool output would remove: conversations, rows and bytes only, changing nothing."
     },
     {
       "method": "preview.servers",
