@@ -467,7 +467,8 @@ impl Storage {
         stats.permission_bytes = c.query_row("SELECT COALESCE(SUM(length(CAST(data AS BLOB))),0) FROM permission_requests", [], |r| r.get::<_, i64>(0))?.max(0) as u64;
         let (rows, bytes): (i64, i64) = c.query_row("SELECT COUNT(*), COALESCE(SUM(length(CAST(payload AS BLOB))),0) FROM app_events", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
         (stats.event_rows, stats.event_bytes) = (rows.max(0) as u64, bytes.max(0) as u64);
-        stats.message_bytes = c.query_row("SELECT COALESCE(SUM(length(CAST(content AS BLOB))+length(CAST(data AS BLOB))),0) FROM messages", [], |r| r.get::<_, i64>(0))?.max(0) as u64;
+        stats.message_bytes = c.query_row("SELECT COALESCE(SUM(length(CAST(content AS BLOB))+length(CAST(data AS BLOB))),0) FROM messages", [], |r| r.get::<_, i64>(0))?.max(0) as u64
+            + c.query_row("SELECT COALESCE(SUM(length(CAST(text AS BLOB))),0) FROM message_pieces", [], |r| r.get::<_, i64>(0))?.max(0) as u64;
         stats.turn_bytes = c.query_row("SELECT COALESCE(SUM(length(CAST(data AS BLOB))),0) FROM turns", [], |r| r.get::<_, i64>(0))?.max(0) as u64;
         stats.session_bytes = c.query_row("SELECT COALESCE(SUM(length(CAST(data AS BLOB))),0) FROM sessions", [], |r| r.get::<_, i64>(0))?.max(0) as u64;
         Ok(stats)

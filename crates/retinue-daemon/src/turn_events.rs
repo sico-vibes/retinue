@@ -91,6 +91,9 @@ pub(crate) async fn finish_turn_failed(
     // Before `update_turn_outcome` closes the turn's open rows: the steps that
     // were still running are the background work this failure left behind.
     let background = crate::background_work::capture(st, sid, turn_id);
+    // The failed turn is over: fold what it streamed into the message rows once
+    // (readers already assemble the pieces, so this is the cleanup, not a fix).
+    let _ = st.db.fold_message_pieces(sid);
     // 12 December 2026: a start-up step that timed out is named in the turn
     // error, the daemon log and the MCP answer. `step` is a protocol method,
     // never provider text or user content.
@@ -285,11 +288,12 @@ pub(crate) async fn forward_events(
     forward_events_with_timeouts(st, sid, provider, runtime_id, rx, start, TURN_SILENCE_LIMIT).await;
 }
 
-/// Writes the buffered assistant text as one row append and one `message.delta`
-/// (21 November 2026). The payload is the same shape a per-token delta had, with
-/// the concatenated text, so the window's append applies it unchanged and a
-/// replay rebuilds the same transcript. One `push_event` is one commit, which is
-/// the point: a flush is one commit pair instead of one per token.
+/// Writes the buffered assistant text as one small append-only piece and one
+/// `message.delta` (21 November 2026; append-only pieces since 30 December 2026).
+/// The payload is the same shape a per-token delta had, so the window's append
+/// applies it unchanged and a replay rebuilds the same transcript. One
+/// `push_event` is one commit, which is the point: a flush is one commit pair
+/// instead of one per token, and it no longer rewrites the whole message row.
 pub(crate) async fn flush_delta_buffer(st: &AppState, sid: &str, buffer: &mut Option<coalesce::DeltaBuffer>) {
     let Some(pending) = buffer.as_mut() else { return };
     let text = pending.take();
@@ -301,12 +305,12 @@ pub(crate) async fn flush_delta_buffer(st: &AppState, sid: &str, buffer: &mut Op
     let turn_id = if turn.is_empty() { Value::Null } else { Value::String(turn.clone()) };
     let payload = match role {
         coalesce::DeltaRole::Assistant => {
-            let m = st.db.append_message_delta_block(sid, &turn, &text, new_block).unwrap_or(Value::Null);
+            let m = st.db.append_message_piece_block(sid, &turn, &text, new_block).unwrap_or(Value::Null);
             json!({"sessionId":sid,"turnId":turn_id,"id":m["id"],"messageId":m["id"],"sequence":m["sequence"],"createdAt":m["createdAt"],"role":"assistant","delta":text})
         }
         // The same payload a per-chunk reasoning delta had (10 December 2026).
         coalesce::DeltaRole::Thinking => {
-            let m = st.db.append_typed_message_delta(sid, &turn, "thinking", &text).unwrap_or(Value::Null);
+            let m = st.db.append_typed_message_piece(sid, &turn, "thinking", &text).unwrap_or(Value::Null);
             json!({"sessionId":sid,"turnId":turn_id,"id":m["id"],"messageId":m["id"],"sequence":m["sequence"],"role":"thinking","delta":text})
         }
     };
@@ -1068,6 +1072,7 @@ async fn listen<F>(
                 ("usage.updated", json!({"id":usage["id"],"runtimeId":runtime_id,"sessionId":sid,"turnId":turn_id,"provider":provider,"model":model,"timestamp":timestamp,"inputTokens":report.input_tokens,"outputTokens":report.output_tokens,"cacheReadTokens":report.cache_read_tokens,"cacheWriteTokens":report.cache_write_tokens,"reasoningTokens":report.reasoning_tokens,"source":"stream","usageStatus":report.usage_status,"contextUsed":report.context_used,"contextSize":report.context_size}))
             }
             AgentEvent::TurnCompleted => {
+                let _ = st.db.fold_message_pieces(&sid);
                 let _ = st.db.watchdog_reset(&sid);
                 if let Some(t) = turn.as_deref() { st.denied_turns.lock().await.remove(t); }
                 // Capture before the turn row closes its open tool rows.
@@ -1114,6 +1119,7 @@ async fn listen<F>(
                 )
             }
             AgentEvent::TurnCancelled => {
+                let _ = st.db.fold_message_pieces(&sid);
                 if let Some(t) = turn.as_deref() { st.denied_turns.lock().await.remove(t); }
                 if let Some(t) = turn.as_deref() {
                     let _ = st.db.update_turn_outcome(t, "cancelled", Some("cancelled"));
@@ -1133,6 +1139,7 @@ async fn listen<F>(
                 )
             }
             AgentEvent::ContextExhausted => {
+                let _ = st.db.fold_message_pieces(&sid);
                 let _ = st.db.set_session_context_spent(&sid);
                 expire_native_cards(&st, &sid).await;
                 if let Some(t) = turn.as_deref() {
@@ -1253,12 +1260,17 @@ async fn listen<F>(
                 // offer a sign-in path instead of a generic provider error.
                 let refused = !denied && !sign_in && retinue_agent_core::recovery::history_refused(&provider_message);
                 if refused { let _ = st.db.set_session_context_spent(&sid); }
-                let failure_class = if sign_in { "unauthenticated" } else if refused { "history_refused" } else { preliminary_class };
-                let message = if sign_in { "The coding agent's sign-in expired." } else { failure_public_message(failure_class) };
+                let preliminary = if sign_in { "unauthenticated" } else if refused { "history_refused" } else { preliminary_class };
                 if sign_in { mark_runtime_sign_in_failed(&st, &runtime_id).await; }
                 if sign_in { demote_provider_context_after_sign_in_failure(&st, &sid, true); }
                 if let Some(t) = turn.as_deref() {
-                    retry::note_failure(&st,&sid,t,failure_class,&provider_message);
+                    retry::note_failure(&st,&sid,t,preliminary,&provider_message);
+                    // A provider limit reported as an error takes the usage-limit
+                    // class once its hint is recorded: the window shows one limit
+                    // notice instead of a failure row beside it, and the resume
+                    // is scheduled from that limit (30 December 2026).
+                    let failure_class = retry::failure_class_for(&st, t, preliminary);
+                    let message = if sign_in { "The coding agent's sign-in expired." } else { failure_public_message(failure_class) };
                     finish_turn_failed(&st,&sid,t,failure_class,message,detail.clone(),"error").await;
                     after_provider_failure(&st,&sid,t,detail.or_else(|| Some(message.to_owned())));
                 } else {
@@ -1268,14 +1280,16 @@ async fn listen<F>(
                     // success or cancellation keeps its state (and is not shown
                     // as Failed); a session still in flight does fail, exactly as
                     // it did before recovery existed.
+                    let _ = st.db.fold_message_pieces(&sid);
                     let state = st.db.session_state(&sid).ok().flatten().unwrap_or_default();
                     let in_flight = matches!(state.as_str(), "starting" | "working" | "waiting_permission" | "cancelling");
                     if in_flight { let _ = st.db.update_session_state(&sid, "error"); }
                     st.active_turns.lock().await.remove(&sid);
                     if let Ok(summary) = st.db.session_event_summary(&sid) { st.emit("session.changed", summary).await; }
                     let reported_state = if in_flight { "error".to_owned() } else { state };
-                    let problem = crate::problem::problem_json(failure_class, detail.as_deref(), &provider, None, None);
-                    st.emit("turn.error", json!({"sessionId":sid,"turnId":turn,"message":message,"failureClass":failure_class,"detail":detail,"state":reported_state,"problem":problem})).await;
+                    let message = if sign_in { "The coding agent's sign-in expired." } else { failure_public_message(preliminary) };
+                    let problem = crate::problem::problem_json(preliminary, detail.as_deref(), &provider, None, None);
+                    st.emit("turn.error", json!({"sessionId":sid,"turnId":turn,"message":message,"failureClass":preliminary,"detail":detail,"state":reported_state,"problem":problem})).await;
                 }
                 continue;
             }

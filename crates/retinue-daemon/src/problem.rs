@@ -297,10 +297,10 @@ pub(crate) fn compute(
             format!("{agent} is not installed or needs an update."),
             vec!["update_agent", "rescan", "open_settings"],
         )
-    } else if decision == Some("limited") || reason == Some("usage_limit") || usage_message(&lower) {
+    } else if failure_class == "usage_limit" || decision == Some("limited") || reason == Some("usage_limit") || usage_message(&lower) {
         (
             "usage_limit",
-            format!("{agent} has reached its usage limit."),
+            format!("{agent}: {}", failure_public_message("usage_limit")),
             vec!["retry", "open_settings"],
         )
     } else if evidence == Some(RecoveryHintKind::RateLimited) || rate_message(&lower) {
@@ -503,6 +503,8 @@ mod tests {
             ("signed_out", "provider_error", Some("Your session has expired. Please sign in again.".into()), "claude", Some("acknowledged")),
             ("rate_limited", "provider_error", Some("rate limit exceeded: 429 Too Many Requests".into()), "codex", Some("acknowledged")),
             ("usage_limit", "provider_error", Some("You've hit your weekly limit · resets 3pm".into()), "claude", Some("acknowledged")),
+            ("usage_limit", "usage_limit", None, "claude", Some("acknowledged")),
+            ("usage_limit", "usage_limit", Some("usage limit exceeded".into()), "codex", Some("acknowledged")),
             ("context_full", "context", Some("maximum context length exceeded".into()), "opencode", Some("acknowledged")),
             ("history_refused", "history_refused", Some("No tool call found for function call output with call_id call_1".into()), "codex", Some("acknowledged")),
             ("model_unavailable", "config_unsupported", Some("requested model gpt-old not found".into()), "codex", Some("acknowledged")),

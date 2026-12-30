@@ -45,6 +45,9 @@ pub(crate) fn failure_public_message(failure_class: &str) -> &'static str {
         "context" => "Context window is full. Start a new conversation.",
         "config_unsupported" => "Requested execution settings were unsupported.",
         "provider_error" => "The provider reported a turn error.",
+        // A provider limit reported as an error keeps the plain sentence the
+        // window shows instead of a generic provider failure (30 December 2026).
+        "usage_limit" => "Usage limit reached.",
         "unauthenticated" => "The coding agent's sign-in expired.",
         "history_refused" => "The provider refused this conversation's history.",
         "provider_unavailable" => "The coding agent could not start.",

@@ -144,7 +144,10 @@ impl Moving {
             if job["state"] != "running" {
                 return job;
             }
-            assert!(start.elapsed() < Duration::from_secs(60), "the take-over never finished: {job}");
+            // The job runs real git commit/push/fetch; the product allows minutes
+            // for those steps (PUSH_LIMIT 300 s, ATTACH_LIMIT 420 s), so a busy
+            // full run must not fail this wait at 60 s.
+            assert!(start.elapsed() < Duration::from_secs(480), "the take-over never finished: {job}");
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     }
@@ -843,7 +846,7 @@ async fn taking_it_back_keeps_the_same_conversation() {
         if job["state"] != "running" {
             break job;
         }
-        assert!(start.elapsed() < Duration::from_secs(60), "never finished");
+        assert!(start.elapsed() < Duration::from_secs(480), "never finished");
         tokio::time::sleep(Duration::from_millis(25)).await;
     };
     assert_eq!(job["state"], "done", "{job}");

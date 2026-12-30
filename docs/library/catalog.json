@@ -1,7 +1,7 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "b283ca01",
+  "revision": "27d60e6f",
   "documentCount": 590,
   "assets": [
     {
@@ -4580,7 +4580,7 @@
       "title": "Changelog",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "98fb1e217a82f34034d02df96c51c6c6fb8f9fa4c03f262bd51b22f58f7df0e4",
+      "sha256": "48ddc868a6f6384293c4348814ede6e83fc7c231f28d81dd44c9ea03ad2b28b7",
       "headings": [
         {
           "id": "unreleased",

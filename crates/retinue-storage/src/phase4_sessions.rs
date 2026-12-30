@@ -74,10 +74,11 @@ impl Storage {
                 if role == "user" { sequence - 1 } else { sequence }
             }
         };
-        const COPIED: &str = "session_id=?1 AND sequence<=?2 AND role IN ('user','assistant') AND trim(content)<>''";
-        let files: i64 = tx.query_row(&format!("SELECT COALESCE(SUM(json_array_length(data,'$.attachments')),0) FROM messages WHERE {COPIED}"), params![source, last], |r| r.get(0))?;
+        let full = crate::streaming::CONTENT_BARE;
+        let copied_where = format!("session_id=?1 AND sequence<=?2 AND role IN ('user','assistant') AND trim({full})<>''");
+        let files: i64 = tx.query_row(&format!("SELECT COALESCE(SUM(json_array_length(data,'$.attachments')),0) FROM messages WHERE {copied_where}"), params![source, last], |r| r.get(0))?;
         let copied = tx.execute(
-            &format!("INSERT INTO messages(id,session_id,turn_id,sequence,role,content,created_at,data) SELECT ?3||':'||sequence,?3,NULL,row_number() OVER (ORDER BY sequence),role,content,created_at,'{{}}' FROM messages WHERE {COPIED}"),
+            &format!("INSERT INTO messages(id,session_id,turn_id,sequence,role,content,created_at,data) SELECT ?3||':'||sequence,?3,NULL,row_number() OVER (ORDER BY sequence),role,{full},created_at,'{{}}' FROM messages WHERE {copied_where}"),
             params![source, last, target],
         )?;
         tx.commit()?;

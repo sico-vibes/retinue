@@ -26,9 +26,13 @@ const PASSWORD: &str = "correct horse battery";
 
 fn fast() -> Timing {
     Timing {
-        interval: Duration::from_millis(150),
+        // The gateway's buckets are 20 RPCs/s per device and 3/s (burst 60) on
+        // unauthenticated routes like /api/pair. The loop's three reads every
+        // 300 ms stay at 10/s, and a 400 ms pairing poll stays at 2.5/s; at the
+        // old 150 ms/40 ms a slow full run drained the burst and got 429s.
+        interval: Duration::from_millis(300),
         call_timeout: Duration::from_millis(8_000),
-        poll_every: Duration::from_millis(40),
+        poll_every: Duration::from_millis(400),
         pair_window: Duration::from_secs(20),
     }
 }

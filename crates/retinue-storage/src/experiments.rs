@@ -23,16 +23,17 @@ impl Storage {
         let from = scope.from.and_then(search_date_prefix);
         let to = scope.to.and_then(search_date_prefix);
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
-        let mut q = c.prepare(
-            "SELECT m.id,m.session_id,s.agent_id,s.title,m.role,m.created_at,m.content \
+        let full = streaming::CONTENT_M;
+        let mut q = c.prepare(&format!(
+            "SELECT m.id,m.session_id,s.agent_id,s.title,m.role,m.created_at,{full} \
              FROM messages m JOIN sessions s ON s.id=m.session_id \
-             WHERE s.archived=0 AND m.role IN ('user','assistant') AND m.content LIKE ?1 ESCAPE '\\' \
+             WHERE s.archived=0 AND m.role IN ('user','assistant') AND {full} LIKE ?1 ESCAPE '\\' \
                AND (?2 IS NULL OR m.session_id=?2) \
                AND (?3 IS NULL OR COALESCE((SELECT p.id FROM projects p WHERE p.id=json_extract(s.data,'$.projectId')),(SELECT p.id FROM projects p WHERE p.path=s.project_path))=?3) \
                AND (?4 IS NULL OR substr(m.created_at,1,19)>=?4) \
                AND (?5 IS NULL OR substr(m.created_at,1,19)<=?5) \
-             ORDER BY m.created_at DESC,m.id LIMIT ?6",
-        )?;
+             ORDER BY m.created_at DESC,m.id LIMIT ?6"
+        ))?;
         let rows = q.query_map(params![pattern, scope.session_id, scope.project_id, from, to, limit as i64 + 1], |r| {
             Ok((r.get::<_, String>(0)?,r.get::<_, String>(1)?,r.get::<_, Option<String>>(2)?,r.get::<_, String>(3)?,r.get::<_, String>(4)?,r.get::<_, String>(5)?,r.get::<_, String>(6)?))
         })?;

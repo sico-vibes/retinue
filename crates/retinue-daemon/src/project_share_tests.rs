@@ -329,6 +329,12 @@ async fn a_link_at_chat_may_not_browse_and_a_link_with_the_switch_off_is_refused
 async fn a_link_clones_on_the_other_machine_and_reads_its_progress() {
     let Some(repo) = crate::phase2a_tests::LocalRepo::real("ws-link-clone").await else { return };
     let (other, base, me, my_dir) = shared_host("ws-link-clone", "operator").await;
+    // The background link loop reads three RPCs every 150 ms, which is exactly
+    // the gateway's 20/s per-device limit; a clone can take seconds under load,
+    // so quiet the loop and poll at 10/s or the status call gets `rate_limited`.
+    let mut quiet = fast();
+    quiet.interval = Duration::from_secs(20);
+    me.machines.set_timing(quiet);
     let other_id = host_id(&other);
     let url = repo.path.to_string_lossy().into_owned();
     // The device asks for a folder inside the shared one, by the name the far side listed.
@@ -339,7 +345,7 @@ async fn a_link_clones_on_the_other_machine_and_reads_its_progress() {
         if status["job"]["state"] != "running" {
             break status;
         }
-        tokio::time::sleep(Duration::from_millis(25)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
     };
     assert_eq!(done["job"]["state"], "done", "{done}");
     assert_eq!(done["job"]["project"]["name"], "landed");

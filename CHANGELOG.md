@@ -19,6 +19,7 @@ Work on `main` since 0.4.0, not yet in a release.
 - **Usage limits:** one line above the message box with the time, a running countdown and a switch that turns auto-resume off for that conversation only.
 - **Quieter conversations:** Retinue's own notes lose their grey boxes and disappear once they no longer matter. While an employee works, its task list, the running command and the time share one line with one animation; a click opens the list and the steps.
 - **Installing and updating a coding agent, and cloning a repository,** show a percentage, how long it has run, its speed and whether it may be stuck.
+- **Long replies write far less to disk** while they stream: a 200 KB reply about a fifth of before, in the same measurement.
 - **Linked computers reconnect sooner** after sleep, a network change or a VPN, and moving a conversation to another computer keeps its model.
 - **Clearer instructions for employees:** each knows its computer, the date and whether it works in a separate copy, and is told only about tools it has. A CEO whose instructions you never changed gets the corrected text.
 - **A coding agent's own configuration warnings** are listed under Settings › Coding agents, not in conversations.

@@ -262,7 +262,7 @@ impl Storage {
     pub fn turn_last_assistant_text(&self, session_id: &str, turn_id: &str) -> Result<Option<String>, StorageError> {
         let c = self.conn.lock().map_err(|_| StorageError::Poisoned)?;
         let text: Option<String> = c.query_row(
-            "SELECT content FROM messages WHERE session_id=?1 AND turn_id=?2 AND role='assistant' AND TRIM(content)!='' ORDER BY sequence DESC LIMIT 1",
+            &format!("SELECT {} FROM messages WHERE session_id=?1 AND turn_id=?2 AND role='assistant' AND TRIM({})!='' ORDER BY sequence DESC LIMIT 1", crate::streaming::CONTENT_BARE, crate::streaming::CONTENT_BARE),
             params![session_id, turn_id], |r| r.get(0),
         ).optional()?;
         Ok(text)

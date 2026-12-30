@@ -3174,6 +3174,138 @@ async fn a_thousand_small_deltas_become_a_few_commits_and_the_row_is_their_conca
     assert_eq!(assistant_text(&st, sid), expected, "the stored row is the concatenation");
 }
 
+/// 30 December 2026: a streamed reply is append-only pieces. Every reader sees
+/// the whole text while it streams, the live `message.delta` event keeps its
+/// exact shape and one message id across flushes, thinking is covered, and the
+/// pieces are folded once when the turn ends.
+#[tokio::test]
+async fn streamed_reply_is_whole_for_readers_while_streaming_and_folds_at_turn_end() {
+    let (st, mut events) = state();
+    let (sid, turn) = ("streaming-readers", "streaming-readers-turn");
+    let (tx, task) = streaming(&st, sid, turn).await;
+    tx.send(AgentEvent::ThinkingDelta { text: "First think. ".into() }).await.unwrap();
+    tx.send(AgentEvent::AssistantDelta { text: "Hello ".into() }).await.unwrap();
+    // A silent non-delta event flushes the assistant buffer without starting a
+    // new block, so the next text joins the same assistant row.
+    tx.send(AgentEvent::PlanUpdated { items: Vec::new() }).await.unwrap();
+    tx.send(AgentEvent::AssistantDelta { text: "streaming world".into() }).await.unwrap();
+    tx.send(AgentEvent::PlanUpdated { items: Vec::new() }).await.unwrap();
+    let mut deltas = Vec::new();
+    while deltas.len() < 3 {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(2), events.recv()).await.expect("an event arrives").unwrap();
+        if event.event_type == "message.delta" { deltas.push(event.payload); }
+    }
+    assert_eq!(deltas[0]["role"], "thinking");
+    assert_eq!(deltas[0]["delta"], "First think. ");
+    let first = &deltas[1];
+    let second = &deltas[2];
+    assert_eq!(first["role"], "assistant");
+    assert_eq!(first["delta"], "Hello ");
+    assert_eq!(second["delta"], "streaming world");
+    // The live event is unchanged: same message id, sequence and createdAt
+    // across flushes, one delta text each (the window needs no change).
+    assert_eq!(first["id"], second["id"]);
+    assert_eq!(first["messageId"], second["messageId"]);
+    assert_eq!(first["sequence"], second["sequence"]);
+    assert_eq!(first["createdAt"], second["createdAt"]);
+    assert_eq!(first["sessionId"], sid);
+    assert_eq!(first["turnId"], turn);
+    // Mid-stream the pieces are not folded yet, and every reader assembles them.
+    assert!(st.db.message_piece_count(sid).unwrap() >= 3, "the flush wrote pieces, not whole-row rewrites");
+    let row = dispatch(&st, "session.get", json!({"sessionId": sid})).await.unwrap();
+    let messages = row["messages"].as_array().unwrap();
+    assert_eq!(messages.iter().find(|m| m["role"] == "thinking").unwrap()["content"], "First think. ");
+    assert_eq!(messages.iter().find(|m| m["role"] == "assistant").unwrap()["content"], "Hello streaming world");
+    let page = st.db.session_detail_page(sid, None, 20, false).unwrap();
+    assert!(page["messages"].as_array().unwrap().iter().any(|m| m["content"] == "Hello streaming world"));
+    assert_eq!(st.db.turn_reply(sid, turn).unwrap().as_deref(), Some("Hello streaming world"));
+    assert_eq!(st.db.last_reply(sid).unwrap().as_deref(), Some("Hello streaming world"));
+    let found = st.db.search_messages("streaming world").unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(st.db.handoff_messages(sid, 10).unwrap().last().unwrap()["content"], "Hello streaming world");
+    assert_eq!(st.db.message_reply_source(sid, first["id"].as_str().unwrap()).unwrap()["content"], "Hello streaming world");
+    // A tool call ends the block: the next text starts a new row and message id.
+    tx.send(AgentEvent::ToolStarted { tool_call_id: "tool-stream".into(), kind: "execute".into(), title: "Check".into(), raw: json!({}), parent_tool_call_id: None }).await.unwrap();
+    tx.send(AgentEvent::AssistantDelta { text: "Second block.".into() }).await.unwrap();
+    tx.send(AgentEvent::TurnCompleted).await.unwrap();
+    drop(tx);
+    task.await.unwrap();
+    let seen = events_until(&mut events, "turn.completed").await;
+    let block: Vec<Value> = seen.iter().filter(|event| event.event_type == "message.delta").map(|event| event.payload.clone()).collect();
+    let last_delta = block.last().expect("the second block flushed before the terminal event");
+    assert_eq!(last_delta["delta"], "Second block.");
+    assert_ne!(last_delta["id"], first["id"]);
+    let done = dispatch(&st, "session.get", json!({"sessionId": sid})).await.unwrap();
+    let replies: Vec<String> = done["messages"].as_array().unwrap().iter()
+        .filter(|message| message["role"] == "assistant")
+        .map(|message| message["content"].as_str().unwrap_or("").to_owned())
+        .collect();
+    assert_eq!(replies, vec!["Hello streaming world".to_owned(), "Second block.".to_owned()]);
+    assert_eq!(st.db.message_piece_count(sid).unwrap(), 0, "the ended turn folded every piece");
+}
+
+/// 30 December 2026: a provider usage limit that arrives as an Error event takes
+/// the `usage_limit` class once its hint is recorded, schedules one resume, and
+/// an ordinary provider error keeps the `provider_error` class.
+#[tokio::test]
+async fn a_provider_usage_limit_error_ends_as_usage_limit_and_resumes_once() {
+    let (st, mut events) = state();
+    let (sid, turn) = ("limit-error", "limit-error-turn");
+    let (tx, task) = streaming(&st, sid, turn).await;
+    st.db.merge_turn_data(turn, &json!({"delivery":"acknowledged"})).unwrap();
+    tx.send(AgentEvent::Error { message: "You've hit your 5-hour limit. Try again later.".into() }).await.unwrap();
+    drop(tx);
+    task.await.unwrap();
+    let seen = events_until(&mut events, "turn.error").await;
+    let error = seen.iter().rev().find(|event| event.event_type == "turn.error").unwrap();
+    assert_eq!(error.payload["failureClass"], "usage_limit", "{error:?}");
+    assert_eq!(error.payload["message"], "Usage limit reached.");
+    assert_eq!(error.payload["problem"]["code"], "usage_limit", "{error:?}");
+    assert_eq!(st.db.turn_failure_class(turn).unwrap().as_deref(), Some("usage_limit"));
+    let detail = st.db.session_detail(sid).unwrap();
+    let turn_row = detail["turns"].as_array().unwrap().iter().find(|row| row["id"] == turn).unwrap();
+    assert_eq!(turn_row["failureClass"], "usage_limit");
+    assert_eq!(turn_row["failureMessage"], "Usage limit reached.");
+    let shown = crate::external::turn_error(turn_row).expect("the turn error the app shows");
+    assert_eq!(shown["class"], "usage_limit");
+    assert_eq!(shown["message"], "Usage limit reached.");
+    assert_eq!(st.db.session_state(sid).unwrap().as_deref(), Some("limited"));
+    let data = st.db.turn_data(turn).unwrap();
+    assert_eq!(data["retryDecision"]["decision"], "limited");
+    assert_eq!(data["retryDecision"]["reason"], "usage_limit");
+    // One limit notice, and asking again does not schedule a second resume.
+    let notices = || st.db.session_detail(sid).unwrap()["messages"].as_array().unwrap().iter()
+        .filter(|message| message["role"] == "notice" && message["meta"]["kind"] == "usage_limit")
+        .count();
+    assert_eq!(notices(), 1);
+    retry::after_failed_turn(&st, sid, Some(turn)).await;
+    assert_eq!(notices(), 1, "a second call is a no-op");
+    // The reset sweep enqueues one continuation, and only once.
+    let (limit_state, until) = st.db.session_limit_info(sid).unwrap();
+    assert_eq!(limit_state, "limited");
+    let until = chrono::DateTime::parse_from_rfc3339(until.expect("a guessed reset").as_str()).unwrap().with_timezone(&chrono::Utc);
+    retry::sweep_at(&st, until + chrono::Duration::seconds(1)).await;
+    assert_eq!(st.db.queue_list(sid).unwrap().len(), 1, "one resume is queued");
+    retry::sweep_at(&st, until + chrono::Duration::seconds(2)).await;
+    assert_eq!(st.db.queue_list(sid).unwrap().len(), 1, "the sweep does not queue a second");
+
+    // An ordinary provider error keeps the provider_error class.
+    let (plain_st, mut plain_events) = state();
+    let (plain_sid, plain_turn) = ("plain-error", "plain-error-turn");
+    let (tx, task) = streaming(&plain_st, plain_sid, plain_turn).await;
+    plain_st.db.merge_turn_data(plain_turn, &json!({"delivery":"acknowledged"})).unwrap();
+    tx.send(AgentEvent::Error { message: "provider stopped".into() }).await.unwrap();
+    drop(tx);
+    task.await.unwrap();
+    let seen = events_until(&mut plain_events, "turn.error").await;
+    let plain_error = seen.iter().rev().find(|event| event.event_type == "turn.error").unwrap();
+    assert_eq!(plain_error.payload["failureClass"], "provider_error", "{plain_error:?}");
+    assert_eq!(plain_error.payload["message"], "The provider reported a turn error.");
+    assert_eq!(plain_error.payload["problem"]["code"], "provider_error", "{plain_error:?}");
+    assert_eq!(plain_st.db.turn_failure_class(plain_turn).unwrap().as_deref(), Some("provider_error"));
+    assert_ne!(plain_st.db.session_state(plain_sid).unwrap().as_deref(), Some("limited"));
+}
+
 #[tokio::test]
 async fn the_first_window_request_releases_a_waiter_and_a_cap_expires_without_one() {
     let first = Arc::new(FirstRequest::default());
@@ -3541,17 +3673,17 @@ async fn provider_turn_error_exposes_safe_detail_and_failure_class() {
     );
     let (tx, rx) = tokio::sync::mpsc::channel(2);
     let task = tokio::spawn(forward_events(st.clone(), "s-provider-error".into(), "claude".into(), "rt-test".into(), rx));
-    tx.send(AgentEvent::Error { message: "429 rate limit exceeded; retry later".into() }).await.unwrap();
+    tx.send(AgentEvent::Error { message: "provider returned an unexpected frame".into() }).await.unwrap();
     drop(tx);
     task.await.unwrap();
     let mut event = events.recv().await.unwrap();
     while event.event_type != "turn.error" { event = events.recv().await.unwrap(); }
     assert_eq!(event.payload["failureClass"], "provider_error");
-    assert_eq!(event.payload["detail"], "429 rate limit exceeded; retry later");
+    assert_eq!(event.payload["detail"], "provider returned an unexpected frame");
     let saved = st.db.session_detail("s-provider-error").unwrap();
     let turn = saved["turns"].as_array().unwrap().iter().find(|turn| turn["id"] == "t-provider-error").unwrap();
     assert_eq!(turn["failureClass"], "provider_error");
-    assert_eq!(turn["detail"], "429 rate limit exceeded; retry later");
+    assert_eq!(turn["detail"], "provider returned an unexpected frame");
 }
 
 /// An adapter error that arrives while no turn is watched (for example
