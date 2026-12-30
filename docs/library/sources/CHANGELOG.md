@@ -6,7 +6,11 @@ Each release links to its full notes in [docs/releases/](docs/releases/). The sa
 
 ## [Unreleased]
 
-Work on `main` since 0.4.0, not yet in a release.
+Work on `main` since 0.5.0, not yet in a release.
+
+## [0.5.0] - 2026-12-30
+
+Full notes: [docs/releases/0.5.0.md](docs/releases/0.5.0.md).
 
 ### Added
 
@@ -272,7 +276,8 @@ Bots were called "blobs" in these notes. The wording of each note is kept as it 
 | 0.1.0-beta.2 | 2026-10-02 | Interface redesign. | [notes](docs/releases/0.1.0-beta.2.md) |
 | 0.1.0-beta.1 | 2026-10-02 | First beta. | [notes](docs/releases/0.1.0-beta.1.md) |
 
-[Unreleased]: https://github.com/sico-vibes/retinue/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/sico-vibes/retinue/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/sico-vibes/retinue/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/sico-vibes/retinue/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/sico-vibes/retinue/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/sico-vibes/retinue/compare/v0.2.0-beta.25...v0.3.0

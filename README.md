@@ -17,7 +17,7 @@
 </p>
 
 > **What this is:** the front page of the repository: what Retinue is, how to install it, how to run and test it, and where the documentation starts.
-> **Status:** current for 0.4.0 and `main` on 29 December 2026.
+> **Status:** current for 0.5.0 and `main` on 30 December 2026.
 > **Last updated:** 2026-12-29
 
 Retinue is a desktop app for Windows and Linux that runs Claude Code, Codex, OpenCode, Antigravity and Grok Build as named employees. Each has its own conversations, projects and permissions. Everything runs on your machine, and each coding agent keeps its own sign-in.
@@ -51,7 +51,7 @@ You also need at least one coding agent. Retinue finds the ones you have, and ca
 
 - [The guides](docs/library/content/overview.md): what Retinue is and how to use it.
 - [docs/README.md](docs/README.md): the index of every project document, with the current one for each subject.
-- [Release notes for 0.4.0](docs/releases/0.4.0.md) and the [changelog](CHANGELOG.md).
+- [Release notes for 0.5.0](docs/releases/0.5.0.md) and the [changelog](CHANGELOG.md).
 - [Design system](docs/design/design-system.md), [product](docs/design/product.md) and [approval modes](docs/reference/approval-modes.md).
 - [IPC contract](docs/ipc-contract.md) and [analytics contract](docs/reference/phase-5-analytics-contract.md).
 

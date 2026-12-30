@@ -1,8 +1,8 @@
 {
   "version": 1,
   "viewer": "docs/DOCUMENTATION.html",
-  "revision": "2ba23f87",
-  "documentCount": 590,
+  "revision": "88b3f50a",
+  "documentCount": 591,
   "assets": [
     {
       "source": "scripts/docs-library.mjs",
@@ -4580,11 +4580,16 @@
       "title": "Changelog",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "a0cb9b52c2889b51cb0554913eac5aafd2ffbfc21673a47dba97448789930bde",
+      "sha256": "49ca5b147a01c3f760c16d8e1dcbbe0dd5ab5496f9e0e4b5951515788f79a19c",
       "headings": [
         {
           "id": "unreleased",
           "text": "Unreleased",
+          "level": 2
+        },
+        {
+          "id": "050---2026-12-30",
+          "text": "0.5.0 - 2026-12-30",
           "level": 2
         },
         {
@@ -10745,7 +10750,7 @@
       "title": "README",
       "section": "Project documentation",
       "status": "Project reference",
-      "sha256": "03023145833812305944b6d1c95faad2bf8ce78edbfd2a424b57e222bfcdb18f",
+      "sha256": "7c0baac54483001312ec91144f1bd33acc865c4c9e023ccb80dbf26fab920ca2",
       "headings": [
         {
           "id": "what-you-can-do",
@@ -33112,6 +33117,36 @@
         {
           "id": "security-auto-approve-and-linux-fixes",
           "text": "Security, Auto-approve and Linux fixes",
+          "level": 2
+        }
+      ]
+    },
+    {
+      "id": "project/releases/0.5.0",
+      "source": "docs/releases/0.5.0.md",
+      "title": "Retinue 0.5.0",
+      "section": "Release notes",
+      "status": "Release note",
+      "sha256": "30d039c17157bcdfee816688642d0f9daa50d8ede97382eed60e57888447cab7",
+      "headings": [
+        {
+          "id": "errors-and-usage-limits-on-one-line",
+          "text": "Errors and usage limits on one line",
+          "level": 2
+        },
+        {
+          "id": "quieter-conversations",
+          "text": "Quieter conversations",
+          "level": 2
+        },
+        {
+          "id": "employees-know-what-else-is-going-on",
+          "text": "Employees know what else is going on",
+          "level": 2
+        },
+        {
+          "id": "lighter-and-clearer",
+          "text": "Lighter and clearer",
           "level": 2
         }
       ]

@@ -3,7 +3,7 @@
 export const site = {
   name: 'Retinue',
   /** The latest release, shown in the footer. Change it with every release. */
-  version: '0.3.1',
+  version: '0.5.0',
   download: 'https://github.com/sico-vibes/retinue/releases',
   github: 'https://github.com/sico-vibes/retinue',
   issues: 'https://github.com/sico-vibes/retinue/issues',
