@@ -2,7 +2,7 @@
 
 > **What this is:** The checklist for each Retinue release: gates, publishing, digests, clean-up and open release items.
 > **Status:** current
-> **Last updated:** 2026-12-13
+> **Last updated:** 2026-12-30
 
 **Two refusals added on 17 November 2026 (wave 3, `docs/plans/nod-adoption-plan.md`, release safety).**
 The **Release build** workflow now starts with a `require-ci` job: it refuses to build unless
@@ -40,6 +40,19 @@ Versions read from this worktree: root `package.json`, `package-lock.json`, `app
 
 The in-app update is now a **quiet** install, so nothing on screen reports a failure; the update marker and Retinue's own dialog carry it (`docs/operations/updater.md`). Before publishing, run `npm run installer:smoke` on a built installer: **the installer still installs, updates over itself and uninstalls**, and the owner's desktop shortcut, install location and start-with-Windows value are untouched. It needs an interactive desktop and a Retinue that is not running, so the full check is never CI. The release itself runs the part that can (`-Start`, 23 December 2026): it installs into a temporary folder, opens the app with an empty database, and waits for its own daemon and a window that stays open. That step has not run on Windows yet, so watch it on the next release. Then one real update on the release machine: install the previous beta, click update, confirm the window closes and reopens on the new version, and confirm `%LOCALAPPDATA%\Retinue\update-in-progress.json` is gone afterwards.
 
+
+Status: **done for 0.5.0**, installer smoke test owed. The [v0.5.0](https://github.com/sico-vibes/retinue/releases/tag/v0.5.0) release (not a prerelease) was published on 30 December 2026 from `main` at `c8a2cd57`. (0.4.0, published on 27 December 2026 from `main`, was not recorded here.)
+
+- **Contents:**
+  - #104: self-healing, one-line errors and usage limits, quieter conversations, employees aware of each other's work, lighter storage, clearer instructions.
+  - #100: the document panel can be resized and is readable in every look.
+- **Runs:** CI run 52729929271 on `c8a2cd57` passed; Release build run 52733131151 passed, with the Linux package smoke test. The Vercel check fails on every PR ("Account is blocked"); it is not part of the gates.
+- **Same path as 0.3.1:** installer not Authenticode signed (`NotSigned`); installer `.sig` (436 bytes) made locally; AppImage archive packed by `-DryRun`, placeholder `.sig` deleted, real run signed it.
+- **Digests:** installer SHA-256 `53609aaee2abf8ff651b70b818a978a640316ee1e5c9f2375dbfb16cdf08b3bb` (44,754,711 bytes); AppImage `e1d7681c…`; updater archive `beb2f162…`; deb `89560617…`; rpm `981f1b62…`.
+- **Verified:** every GitHub digest equals the local file; the release's and `channel-beta`'s `latest.json` are identical, offer 0.5.0, and carry signatures equal to the `.sig` files; both download links answer.
+- **Not checked yet:** `npm run installer:smoke` and one real in-app update from 0.4.0; live agents at a real usage limit; two real computers and a phone.
+- **Found on the way:** clippy on Windows cannot see a parameter only Linux leaves unused, so #104's first CI run failed in `linux`. Name every per-platform argument in the helper's `let _ = (…)`.
+- **Cleanup:** the release clone and downloads (`C:\tmp\b050`, `C:\tmp\rel050`), the build targets in `E:\rt`, the test leftovers in `C:\tmp`, and the eight merged lane worktrees (a to h) with their branches were removed. Older worktrees and `C:\b030`, `C:\b24`, `C:\b25`, `C:\b5-target`, `D:\b11` are left for the owner.
 
 Status: **done for 0.3.1**, installer smoke test owed. The [v0.3.1](https://github.com/sico-vibes/retinue/releases/tag/v0.3.1) release (not a prerelease) was published on 17 December 2026 from `main` at `93cd2695` (release PR #98).
 

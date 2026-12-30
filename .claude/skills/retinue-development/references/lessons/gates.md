@@ -499,3 +499,9 @@ hidden. `spawn()` on it is still synchronous (returns `io::Result<Child>`).
 `crates/retinue-agent-core/contract/adapter_contract.rs` holds the cases each adapter must pass: a turn ends once, Stop reads as stopped, a crash is reported once and recovered from, closing leaves nothing running. A new adapter includes it from `tests/contract.rs` with its own stand-in program.
 
 `scripts/browser-check.mjs` opens the preview build in a real browser: the view follows a streaming reply, reading further up is never pulled down, and an idle window rests. jsdom has no layout, so the mounted tests cannot see any of these. The preview build also fails when `fixtureBridge.ts` lacks a function the window imports from `tauri.ts`.
+
+## Clippy on Windows cannot see what only Linux leaves unused (30 December 2026)
+
+**Symptom.** #104 passed every local gate and failed CI's `linux` job: `unused variable: windows_body` in a test helper.
+
+**Fix.** A helper with one argument per platform names all of them in `let _ = (windows_body, unix_body);`. The release needs a green CI run on the exact commit, so push early enough to see the `linux` job before the version bump.
