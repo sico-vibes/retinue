@@ -1128,13 +1128,16 @@ async fn the_context_first_prompt_order_is_a_setting_that_is_off_by_default() {
     let today = ask("First check").await;
     assert!(today.starts_with("First check"), "{today}");
     assert!(today.find("<retinue_reply_context>").unwrap() > today.find("First check").unwrap(), "the blocks follow the words: {today}");
+    assert!(today.trim_end().ends_with("</retinue_now>"), "the clock block is last: {today}");
     // The owner turns on the other order.
     assert_eq!(dispatch(&st, "settings.set", json!({"key":"prompts.contextFirst","value":true})).await.unwrap()["saved"], true);
     assert_eq!(dispatch(&st, "settings.get", json!({})).await.unwrap()["prompts.contextFirst"], true);
     assert_eq!(dispatch(&st, "settings.set", json!({"key":"prompts.contextFirst","value":"yes"})).await.unwrap_err().1.code, "invalid_argument");
     // Context first, the instruction last.
     let context_first = ask("Second check").await;
-    assert!(context_first.trim_end().ends_with("Second check"), "the owner's words are the last thing read: {context_first}");
+    assert!(context_first.contains("<retinue_now>"), "the clock block follows the words: {context_first}");
+    assert!(context_first.find("<retinue_now>").unwrap() > context_first.rfind("Second check").unwrap(), "the clock block is read last: {context_first}");
+    assert!(context_first.trim_end().ends_with("</retinue_now>"), "{context_first}");
     assert!(context_first.find("<retinue_reply_context>").unwrap() < context_first.find("Second check").unwrap(), "{context_first}");
 }
 
@@ -5896,13 +5899,16 @@ async fn wait_for(done: impl Fn() -> bool) -> bool {
 /// short, so an unterminated block is removed from its opening tag on.
 pub(crate) fn sent_text(text: &str) -> String {
     let mut out = text.to_owned();
-    while let Some(start) = out.find("<retinue_skills>") {
-        match out[start..].find("</retinue_skills>") {
-            Some(end) => out.replace_range(start..start + end + "</retinue_skills>".len(), ""),
-            None => { out.truncate(start); break; }
+    for tag in ["retinue_skills", "retinue_now"] {
+        let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
+        while let Some(start) = out.find(&open) {
+            match out[start..].find(&close) {
+                Some(end) => out.replace_range(start..start + end + close.len(), ""),
+                None => { out.truncate(start); break; }
+            }
         }
     }
-    out
+    out.trim_end().to_owned()
 }
 fn past_due_at(secs: i64) -> String {
     (Utc::now() - chrono::Duration::seconds(secs)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)

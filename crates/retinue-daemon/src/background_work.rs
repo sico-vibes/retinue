@@ -165,7 +165,7 @@ pub(crate) fn for_prompt(st: &AppState, session_id: &str) -> String {
     }
     let listed = steps.iter().take(8).map(|step| format!("- {}", step["title"].as_str().unwrap_or("A step"))).collect::<Vec<_>>().join("\n");
     format!(
-        "\n\n<retinue_background>\nYour previous turn ended while these steps were still running:\n{listed}\nCheck their results before relying on the earlier turn, then continue the work. The owner can also send this follow-up for you.\n</retinue_background>"
+        "\n\n<retinue_background>\nSteps from your previous turn were still running when it ended:\n{listed}\nCheck their results before relying on that turn's claims, then carry on.\n</retinue_background>"
     )
 }
 

@@ -228,6 +228,7 @@ mod provider_errors;
 mod problem;
 mod network;
 mod background_work;
+mod turn_now;
 mod telemetry;
 mod runtimes;
 mod quota_poll;
@@ -1074,6 +1075,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // kept child again, so Retinue deletes its own `Retinue/pi/*` entries once.
     // 29 December 2026: this runs after the ready line, beside the
     // endpoint files, so cold start never waits on the credential store.
+    // 30 December 2026: an existing CEO still on an earlier default instruction
+    // text gets the corrected one; text the owner edited is never touched.
+    if router::upgrade_ceo_instructions(&st) {
+        tracing::info!("upgraded the CEO's stored default instructions");
+    }
     load_saved_runtimes(&st).await?;
     clock.step("saved-runtimes");
     // 22 November 2026: only a queue that may safely go on is sent after a
@@ -1563,6 +1569,8 @@ mod stop_and_close_tests;
 /// 14 December 2026: the size gate on the MCP tool list (`t3code.md` item 10).
 #[cfg(test)]
 mod mcp_tool_budget_tests;
+#[cfg(test)]
+mod system_prompt_tests;
 
 /// 14 December 2026: task custody (`employee-ades.md` idea 10), one test per
 /// caller.

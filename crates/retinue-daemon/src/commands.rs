@@ -23,11 +23,11 @@ const MANAGER_COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "onboard",
-        "Onboard a project. Run your project interview with the user, then propose the project with propose_project and a team with propose_bot.",
+        "Onboard a project. Run your project interview with the user, then propose the project with propose_project and the smallest team that fits with propose_hires (propose_bot only for a need no preset covers).",
     ),
     (
         "team",
-        "Propose a team of bots for the project the user chooses. Propose each one with propose_bot and explain its responsibility; ask before creating anything.",
+        "Propose a team of bots for the project the user chooses. Use list_presets and propose_hires with the smallest team that fits, each with a one-line reason; use propose_bot only for a need no preset covers. Ask before creating anything.",
     ),
     (
         "status",

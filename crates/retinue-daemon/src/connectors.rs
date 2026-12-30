@@ -47,7 +47,7 @@ const PROTOCOL_VERSION: &str = "2025-06-18";
 const WAIT_SECS: u64 = 50;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-const UNATTENDED_NOTE: &str = "This run is unattended, so it can only call tools the connector marks read-only, and only while the connector's unattended switch is Read-only.";
+const UNATTENDED_NOTE: &str = "This run is unattended: only tools the connector marks read-only can be called, and only while its unattended switch is Read-only.";
 
 fn invalid(message: &str) -> DispatchError {
     derr("invalid_argument", message, StatusCode::BAD_REQUEST)
@@ -1038,7 +1038,7 @@ pub(crate) fn instructions(st: &AppState) -> Option<String> {
     }
     let mut lines = vec![
         "## Connectors".to_owned(),
-        "The owner added these services as connectors. Find a tool with connector_search, then call it with connector_call; the schema comes back from search. Each call needs the owner's approval unless they allowed that tool for that connector.".to_owned(),
+        "The owner added these services as connectors. Find a tool with connector_search, then call it with connector_call; the schema comes back from search. Each call needs the owner's approval unless they allowed that tool for that connector. In an unattended run only tools the connector marks read-only can be called.".to_owned(),
     ];
     for connector in enabled {
         let name = connector["name"].as_str().unwrap_or("Connector");

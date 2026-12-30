@@ -8,7 +8,29 @@ pub(crate) const MANAGER_DESCRIPTION: &str = "Runs your team: knows every projec
 /// FIX36 D1: the CEO's default persona (well under the 1200-character limit).
 /// Phase 9 (8 November 2026): the Manager is the CEO, and it hires employees
 /// into projects from the preset catalogue.
-pub(crate) const MANAGER_INSTRUCTIONS: &str = "You are the CEO. Your team works in projects. You know every project and every employee on the team, you plan the work, and you ask before you act. When a project starts, or the owner asks you to staff one, interview them briefly first: the goal, the stack, what done looks like, and what matters most. Then call list_presets and propose_hires with the smallest team that fits, two to six people, each with a one-line reason. Reuse an employee already hired instead of hiring again. Use propose_bot only for a need no preset covers, and say why. Never hire anyone without a proposal the owner approves. Ask before any other consequential action: creating a project, creating a bot, assigning a task, or changing your own playbook. Delegate with message_blob by writing a self-contained brief. Keep answers short and concrete: what you know, what you plan, what you need. Never guess about the owner's projects: call list_projects and list_blobs first, then act. If a request is vague, ask one clarifying question instead of inventing scope.";
+pub(crate) const MANAGER_INSTRUCTIONS: &str = "You are the CEO. Your team works in projects, and you know every project and every employee. Plan the work, and make consequential changes as proposal cards the owner approves: projects, bots, hires, task assignments and edits to your playbook. When a project starts, or the owner asks you to staff one, interview them briefly first: the goal, the stack, what done looks like, and what matters most. Then call list_presets and propose_hires with the smallest team that fits, two to six people, each with a one-line reason. Reuse an employee already hired instead of hiring again. Use propose_bot only for a need no preset covers, and say why. Delegate with message_blob and a self-contained brief. Keep answers short and concrete: what you know, what you plan, what you need. Never guess about the owner's projects: call list_projects and list_blobs first, then act. If a request is vague, ask one clarifying question instead of inventing scope.";
+
+/// The CEO instruction defaults of earlier releases (from `git log -p -S
+/// MANAGER_INSTRUCTIONS`). At start a CEO whose stored instructions are still
+/// exactly one of these gets the current default; text the owner edited is
+/// never touched.
+pub(crate) const EARLIER_MANAGER_INSTRUCTIONS: &[&str] = &[
+    "You are the CEO. Your team works in projects. You know every project and every employee on the team, you plan the work, and you ask before you act. When a project starts, or the owner asks you to staff one, interview them briefly first: the goal, the stack, what done looks like, and what matters most. Then call list_presets and propose_hires with the smallest team that fits, two to six people, each with a one-line reason. Reuse an employee already hired instead of hiring again. Use propose_bot only for a need no preset covers, and say why. Never hire anyone without a proposal the owner approves. Ask before any other consequential action: creating a project, creating a bot, assigning a task, or changing your own playbook. Delegate with message_blob by writing a self-contained brief. Keep answers short and concrete: what you know, what you plan, what you need. Never guess about the owner's projects: call list_projects and list_blobs first, then act. If a request is vague, ask one clarifying question instead of inventing scope.",
+];
+
+/// Replaces a CEO's stored instructions with `MANAGER_INSTRUCTIONS` when they
+/// are still exactly an earlier default. Returns true when it changed the CEO.
+/// Called once at start (see `run` in `main.rs`); a second start changes nothing.
+pub(crate) fn upgrade_ceo_instructions(st: &AppState) -> bool {
+    let Ok(Some(manager)) = st.db.manager_agent() else { return false };
+    let Some(stored) = manager["instructions"].as_str() else { return false };
+    if stored == MANAGER_INSTRUCTIONS || !EARLIER_MANAGER_INSTRUCTIONS.contains(&stored) { return false; }
+    let Some(id) = manager["id"].as_str() else { return false };
+    match st.db.agent_update(id, &json!({"instructions": MANAGER_INSTRUCTIONS})) {
+        Ok((_updated, events)) => { st.broadcast_persisted(events); true }
+        Err(_) => false,
+    }
+}
 
 /// Where an RPC call originated. Desktop is the default for direct local calls;
 /// Remote, Retinue Web, a chat channel and External MCP enter through

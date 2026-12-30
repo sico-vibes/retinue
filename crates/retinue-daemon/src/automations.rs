@@ -185,8 +185,10 @@ fn late_note(schedule: &retinue_storage::cron::ParsedSchedule, scheduled_for: &s
         note.push_str(" No later run was skipped.");
     } else if skipped >= LATE_SKIP_CAP {
         note.push_str(" 100 or more later runs were skipped; catch up only on what still matters now.");
+    } else if skipped == 1 {
+        note.push_str(" 1 later run was skipped; catch up only on what still matters now.");
     } else {
-        note.push_str(&format!(" {skipped} later run(s) were skipped; catch up only on what still matters now."));
+        note.push_str(&format!(" {skipped} later runs were skipped; catch up only on what still matters now."));
     }
     Some(note)
 }
@@ -998,7 +1000,7 @@ mod tests {
         assert!(note.contains("due at 16 November, 09:00"), "{note}");
         assert!(note.contains("started at 18 November, 15:12"), "{note}");
         assert!(note.contains("2 days 6 hours late"), "a span of days leaves the minutes out: {note}");
-        assert!(note.contains("2 later run(s) were skipped"), "{note}");
+        assert!(note.contains("2 later runs were skipped"), "{note}");
     }
 
     #[test]

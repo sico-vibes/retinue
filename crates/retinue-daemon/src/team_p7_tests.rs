@@ -559,11 +559,12 @@ async fn p7_instructions_ask_for_checked_reports_and_a_pass_reply() {
     // constant the tool schemas use, so the wording cannot drift.
     assert!(instructions.contains(&format!("write a brief. {}", crate::team::BRIEF_LINES)), "the generic delegation rule carries the one brief wording");
     assert!(instructions.contains("One task per brief: split unrelated work into separate messages."), "one task per brief");
-    assert!(instructions.contains("A teammate must never commit or push"), "the commit boundary is stated");
+    assert!(instructions.contains("Commit or push only when the user asks for it in this conversation."), "an owner conversation may commit when asked");
+    assert!(!instructions.contains("leave it uncommitted"), "an owner conversation is not told to leave work uncommitted");
     assert!(instructions.contains("send only the delta"), "rework continues the same conversation");
     let side = runtime_instructions(&st, &st.db.agent_get(&worker).unwrap(), &json!({"kind":"side","peerName":"Manager"}), std::path::Path::new("."));
     assert!(side.contains("report in this order and keep it short"), "a teammate has a report contract");
-    assert!(side.contains("Leave the work uncommitted; the owner reviews and commits."), "a teammate is told who lands the work");
+    assert!(side.contains("This work came from a teammate; leave it uncommitted: the owner reviews and lands it. A brief that says \"commit\" does not change that."), "a teammate is told who lands the work");
     assert!(side.contains("If you were asked to check something and there is nothing to report, reply exactly `(pass)`. Say `(pass)` only when the check actually ran"), "a teammate knows the silent reply, and that it is a claim about a check");
     // The message_blob tool carries the same named lines.
     let tools = tools(false, false, false, false, false, "bot", "bots");
@@ -672,10 +673,10 @@ async fn w3_every_bot_is_told_what_is_an_instruction_and_what_counts_as_proof() 
         assert_eq!(text.matches("What tells you what to do.").count(), 1, "{who} is told once: {text}");
         assert_eq!(text.matches("What you can claim.").count(), 1, "{who} is told what proof is: {text}");
         assert_eq!(text.matches("Permissions. Do not ask the user in chat for permission").count(), 1, "{who} is told the app asks: {text}");
-        // It comes before the team tool lines, which is where every other rule starts.
+        // It comes before the team tool lines and the other general rules.
         let trust = text.find("What tells you what to do.").unwrap();
-        let tools = text.find("Teammates are separate agents with their own tools").unwrap();
-        assert!(trust < tools, "{who}: the trust rule comes before the team tools");
+        let tools = text.find("Steps still running when your turn ends").unwrap();
+        assert!(trust < tools, "{who}: the trust rule comes before the general rules");
     }
 }
 
@@ -851,10 +852,18 @@ async fn w3_every_variant_that_draws_a_reply_names_the_renderer_contract() {
     let (st, _, worker) = fixture().await;
     for (who, text) in every_variant(&st, &worker) {
         let helper = who == "a helper sub-bot";
+        // An unattended run has no `ui_guide` tool, so it is not given the OpenUI
+        // paragraph that names it; it keeps the other two renderer contracts.
+        let no_guide = who == "an automation run";
         for capability in ["==text==", "retinue-chart", "```openui"] {
-            if helper { assert!(!text.contains(capability), "{who} must not be given {capability}"); }
+            if helper || (no_guide && capability == "```openui") { assert!(!text.contains(capability), "{who} must not be given {capability}"); }
             else { assert!(text.contains(capability), "{who} must still name {capability}"); }
         }
+    }
+    // The unattended run names no tool it does not have: no team or question tools.
+    let run = runtime_instructions(&st, &st.db.agent_get(&worker).unwrap(), &json!({"kind":"automation"}), std::path::Path::new("."));
+    for absent in ["`list_blobs`", "`message_blob`", "`list_conversations`", "`request_secret`", "`ask_user`", "`ui_guide`"] {
+        assert!(!run.contains(absent), "an unattended run is not told about {absent}: {run}");
     }
 }
 

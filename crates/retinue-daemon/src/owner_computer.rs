@@ -103,7 +103,7 @@ const ARCHIVED: &str = "This conversation is archived.";
 const STALE: &str = "The screen changed since you last read it, and element indexes do not survive a change. Read the screen of that app again, then act.";
 const NO_READ: &str = "Read the screen of that app first: element indexes come from a read, and an action needs a current one.";
 const NO_DRIVER: &str = "The computer driver is not installed, so Retinue cannot drive this computer. Run `node scripts/fetch-owner-computer-driver.mjs` to fetch and check it.";
-const GRANT_NOTE: &str = "The owner's computer grant is live. Read the screen again before the next action: anything that changes the screen makes element indexes stale.";
+const GRANT_NOTE: &str = "The owner allowed access to their computer for now. Read the screen again before the next action: anything that changes the screen makes element indexes stale.";
 /// The wording a timed-out driver call ends with. A fill that ends this way may
 /// have reached the app, so the vault records it as `uncertain` rather than
 /// claiming it did not happen.
