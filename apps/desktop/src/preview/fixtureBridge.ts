@@ -132,7 +132,10 @@ const baseRuntimes: Runtime[] = ([
   ...(flags().has('signin-agents') ? [{ id: 'runtime-antigravity', provider: 'antigravity', status: 'online', protocolFamily: 'acp', version: '1.5.22', authState: 'signed_out' }, { id: 'runtime-grok', provider: 'grok', status: 'online', protocolFamily: 'acp', version: '2.0.3', authState: 'signed_out' }] as Runtime[] : []),
   // `?providers-off`: both optional coding agents switched off in Providers (3 December 2026).
   ...(flags().has('providers-off') ? [{ id: 'runtime-antigravity', provider: 'antigravity', status: 'online', protocolFamily: 'acp', version: '1.5.14', authState: 'authenticated' }, { id: 'runtime-grok', provider: 'grok', status: 'online', protocolFamily: 'acp', version: '0.4.0' }] as Runtime[] : []),
-] as Runtime[]).map(signedOutCli)
+] as Runtime[]).map(signedOutCli).map((runtime) => flags().has('agent-notes') && runtime.provider === 'codex' ? { ...runtime, notices: [
+  { code: 'config', text: '`tools.web_search` in config.toml is deprecated. Use `web_search` instead.', firstSeenAt: '2026-12-20T09:00:00.000Z', lastSeenAt: new Date().toISOString() },
+  { code: 'config', text: 'Under-development features are turned on: child_agents_md. They may change without notice.', firstSeenAt: '2026-12-28T09:00:00.000Z', lastSeenAt: '2026-12-28T09:00:00.000Z' },
+] } : runtime)
 
 // All catalog/session values below are preview-only visual fixtures. They do
 // not represent installed models, provider capabilities, or user conversations.
@@ -852,7 +855,7 @@ function seedFixtureAgentUpdates(mode: string | null): FixtureAgentUpdate[] {
   if (mode === 'one') return [
     { provider: 'codex', displayName: 'Codex', installedVersion: '0.130.0', latestVersion: '0.133.1', mode: 'manage', canUpdate: true, blocked: null },
   ]
-  if (mode === 'several') return [
+  if (mode === 'several' || mode === 'stuck') return [
     { provider: 'claude', displayName: 'Claude Code', installedVersion: '2.1.40', latestVersion: '2.1.52', mode: 'adopt', canUpdate: true, blocked: null },
     { provider: 'codex', displayName: 'Codex', installedVersion: '0.130.0', latestVersion: '0.133.1', mode: 'manage', canUpdate: true, blocked: null },
     { provider: 'opencode', displayName: 'OpenCode', installedVersion: '2.2.1', latestVersion: '2.2.9', mode: 'adopt', canUpdate: true, blocked: null },
@@ -895,13 +898,13 @@ function fixtureAgentUpdateList() {
 function fixtureInstallAllWalk(rows: FixtureAgentUpdate[]) {
   const mode = flags().get('agent-updates')
   fixtureInstallAllRunning = true
-  if (mode === 'updating') {
+  if (mode === 'updating' || mode === 'stuck') {
     // Hold live mid-progress so the preview can inspect per-row bars and output lines.
     window.setTimeout(() => {
       for (const row of rows) {
         const total = row.mode === 'manage' ? 62_400_000 : 0
-        if (row.mode === 'adopt') notifyFixtureDaemon('runtime.install.changed', { provider: row.provider, phase: 'installing', version: row.latestVersion, bytesDone: 0, bytesTotal: 0, line: 'Downloading · 38%' })
-        else notifyFixtureDaemon('runtime.install.changed', { provider: row.provider, phase: 'downloading', version: row.latestVersion, bytesDone: Math.round(total * 0.48), bytesTotal: total, line: null })
+        if (row.mode === 'adopt') notifyFixtureDaemon('runtime.install.changed', { provider: row.provider, phase: 'installing', version: row.latestVersion, bytesDone: 0, bytesTotal: 0, line: 'Downloading · 38%', percent: 38, startedAt: new Date(Date.now() - 185_000).toISOString(), lastActivityAt: new Date(Date.now() - (row.provider === 'opencode' ? 95_000 : 0)).toISOString(), stalled: row.provider === 'opencode' })
+        else notifyFixtureDaemon('runtime.install.changed', { provider: row.provider, phase: 'downloading', version: row.latestVersion, bytesDone: Math.round(total * 0.48), bytesTotal: total, line: null, percent: 48, bytesPerSecond: 3_400_000, startedAt: new Date(Date.now() - 9_000).toISOString(), lastActivityAt: new Date().toISOString(), stalled: false })
       }
     }, 30)
     return
@@ -1036,7 +1039,7 @@ let fixtureAbandoned = [
   // A copy whose git state could not be read: the daemon keeps it and the window says why (10 December 2026).
   { id: 'wt-4', repo: 'C:/work/korus', path: 'C:/work/korus-retinue/broken-link', branch: 'retinue/broken-link', reason: 'conversation_deleted', dirtyFiles: null, commitsAhead: null, workUnknown: true, lastActivityAt: '2026-10-26T10:00:00Z' },
 ]
-let fixtureClone: { id: string; url: string; target: string; state: string; detail: string | null; project: null } | null = null
+let fixtureClone: { id: string; url: string; target: string; state: string; detail: string | null; project: null; startedAt?: string; lastActivityAt?: string; percent?: number; bytesPerSecond?: number | null; stalled?: boolean; log?: string[] } | null = null
 
 async function fixtureRepository(sessionId: string) {
   const mode = flags().get('repo') ?? 'changes'
@@ -1339,6 +1342,7 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     if (flags().has('thinking')) fixtureSettings['chat.showThinking'] = true
     if (flags().has('no-usage-bar')) fixtureSettings['experimental.usageBar'] = false
     if (flags().has('settled-timer')) { fixtureSettings['settled.autoDelete.enabled'] = true; fixtureSettings['settled.autoDelete.afterHours'] = 336 }
+    if (flags().has('step-output')) fixtureSettings['storage.toolOutputDays'] = 30
     if (flags().has('logos')) fixtureSettings['experimental.runtimeLogos'] = true
     // ?project-muted mutes the Board project's notifications until turned back on (14 December 2026).
     if (flags().has('project-muted')) fixtureSettings['notifications.mutedProjects'] = { 'project-board': 'always' }
@@ -1667,12 +1671,20 @@ export async function rpc<T>(method: string, params: Record<string, unknown> = {
     return { removed: true, branchDeleted: params.deleteBranch === true, detail: null } as T
   }
   if (method === 'project.clone') {
-    fixtureClone = { id: 'preview-clone', url: String(params.url), target: `${params.parent}\\${params.name ?? String(params.url).split('/').pop()?.replace(/\.git$/, '')}`, state: 'running', detail: null, project: null }
+    fixtureClone = { id: 'preview-clone', url: String(params.url), target: `${params.parent}\\${params.name ?? String(params.url).split('/').pop()?.replace(/\.git$/, '')}`, state: 'running', detail: null, project: null, startedAt: new Date().toISOString(), lastActivityAt: new Date().toISOString(), percent: 12, bytesPerSecond: 5_900_000, stalled: false, log: [] }
+    // `?clone=slow` holds at 43%, `?clone=stuck` stops moving: how long it has been quiet, and that it may be stuck.
+    if (flags().get('clone') === 'slow') { fixtureClone = { ...fixtureClone, percent: 43 }; return { job: fixtureClone } as T }
+    if (flags().get('clone') === 'stuck') { fixtureClone = { ...fixtureClone, percent: 43, startedAt: new Date(Date.now() - 185_000).toISOString(), lastActivityAt: new Date(Date.now() - 95_000).toISOString(), bytesPerSecond: null, stalled: true }; return { job: fixtureClone } as T }
     window.setTimeout(() => { if (fixtureClone?.state === 'running') fixtureClone = { ...fixtureClone, state: flags().get('clone') === 'fail' ? 'failed' : 'done', detail: flags().get('clone') === 'fail' ? 'Repository not found.' : null } }, 2500)
     return { job: fixtureClone } as T
   }
   if (method === 'project.clone.list') return { jobs: fixtureClone ? [fixtureClone] : [] } as T
   if (method === 'project.clone.cancel') { if (fixtureClone) fixtureClone = { ...fixtureClone, state: 'cancelled' }; return { ok: true } as T }
+  if (method === 'storage.toolOutput.preview') {
+    const days = Number(params.days ?? 0)
+    if (!days) return { conversations: 0, rows: 0, bytes: 0, backupBytes: null } as T
+    return { conversations: days === 7 ? 96 : days === 30 ? 61 : 24, rows: 4200, bytes: days === 7 ? 1_480_000_000 : days === 30 ? 912_000_000 : 310_000_000, backupBytes: flags().has('step-output') ? 2_100_000_000 : null } as T
+  }
   if (method === 'project.discover') return { folder: params.folder, truncated: false, repos: [
     { path: `${params.folder}\\korus`, name: 'korus', branch: 'main', alreadyAdded: true },
     { path: `${params.folder}\\site`, name: 'site', branch: 'feature/rail', alreadyAdded: false },

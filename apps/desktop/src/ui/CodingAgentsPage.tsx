@@ -111,6 +111,7 @@ export function CodingAgentsPage({ runtimes, agents, scanStatus, disabled, onDis
               </dl>
               {probe && <p className="runtime-recovery-guidance" role="note">{runtime.probeStep === 'Sign-in check' ? <>Check this provider&apos;s CLI sign-in, then choose <strong>Scan again</strong> above. The protocol check passed.</> : <>Update or repair this CLI, then choose <strong>Scan again</strong> above.</>}</p>}
             </section>
+            {!!runtime.notices?.length && <section aria-label={`Notes from ${name}`}><h4>Notes from {name}</h4><ul className="runtime-notes">{runtime.notices.map((note) => <li key={`${note.code}:${note.text}`}>{note.text}{note.lastSeenAt && <time dateTime={note.lastSeenAt} title={new Date(note.lastSeenAt).toLocaleString()}>{scanTime(Date.parse(note.lastSeenAt))}</time>}</li>)}</ul></section>}
             <section aria-label={`${Nouns} on ${name}`}><h4>{Nouns}</h4>{owned.length === 0 ? <p className="settings-empty">No {nouns} use this agent yet.</p> : owned.map((agent) => <EmployeeLink key={agent.id} agent={agent} mode={modeFor(agent)} onOpen={() => onOpenAgent(agent.id)} />)}</section>
           </div>}
         </div>

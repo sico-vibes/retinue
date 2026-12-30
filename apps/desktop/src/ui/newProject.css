@@ -66,6 +66,9 @@
 .new-project-field textarea { width: 100%; padding: 7px 10px; color: var(--text-1); border: 1px solid var(--line); border-radius: var(--r-2); background: var(--surface-subtle); font: inherit; font-size: var(--fs-sm); line-height: 1.45; resize: vertical; }
 .new-project-field textarea:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .clone-running { margin: 0; display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: var(--fs-xs); }
+.clone-progress { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-variant-numeric: tabular-nums; }
+.clone-progress-bar { flex: 1 0 100%; height: 6px; overflow: hidden; border-radius: var(--r-1); background: var(--surface-hover); }
+.clone-progress-bar i { display: block; height: 100%; border-radius: inherit; background: var(--text-1); transition: width var(--t-base) var(--ease-out); }
 .clone-result { display: flex; align-items: flex-start; gap: 8px; font-size: var(--fs-sm); line-height: 1.35; }
 .clone-result > svg { flex: none; margin-top: 1px; color: var(--text-3); }
 .clone-result[data-state="done"] > svg { color: var(--status-success-text, var(--text-2)); }

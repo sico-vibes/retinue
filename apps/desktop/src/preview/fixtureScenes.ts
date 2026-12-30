@@ -229,6 +229,7 @@ const SCENES: Record<string, () => Scene> = {
   ] }),
   activity: () => ({ title: 'Every kind of step', messages: [user('Run everything.'), bot('Done. Here is every kind of step I took.')], tools: [
     tool('s-cmd-ok', 'commandExecution', 'npm test -- invoice', 'completed', { command: 'npm test -- invoice', output: ' PASS  tests/invoice.test.ts\n Tests: 14 passed', exitCode: 0 }),
+    { ...tool('s-cmd-cleared', 'commandExecution', 'npm run build', 'completed', { command: 'npm run build', exitCode: 0 }), outputRemoved: true, outputBytes: 184_000 },
     tool('s-cmd-fail', 'commandExecution', 'cargo clippy', 'failed', { command: 'cargo clippy -- -D warnings', output: 'error: unused variable: `total`\n  --> src/parser.rs:12:9', exitCode: 101 }),
     tool('s-cmd-run', 'commandExecution', 'npm run build', 'running', { command: 'npm run build', output: 'vite v8.0.3 building for production...\ntransforming (412) src/ui/App.tsx' }),
     tool('s-cmd-long', 'commandExecution', 'A long command', 'completed', { command: `node scripts/${'long-path/'.repeat(30)}run.mjs --flag`, output: Array.from({ length: 200 }, (_, index) => `output line ${index + 1}`).join('\n'), exitCode: 0 }),

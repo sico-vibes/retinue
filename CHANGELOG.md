@@ -13,8 +13,9 @@ Work on `main` since 0.4.0, not yet in a release.
 - **Errors are one line:** an icon, the reason in at most two lines, and icon buttons to try again, take the next step, ask the CEO or dismiss it. They replace the cards.
 - **Usage limits:** one line above the message box with the time, a running countdown and a switch that turns auto-resume off for that conversation only.
 - **Quieter conversations:** Retinue's own notes lose their grey boxes and disappear once they no longer matter. While an employee works, its task list, the running command and the time share one line with one animation; a click opens the list and the steps.
-- **Installing and updating a coding agent** shows how long it has run, its speed, its last activity and whether it may be stuck.
-- **Settings:** a page's icon stands beside its title.
+- **Installing and updating a coding agent, and cloning a repository,** show a percentage, how long it has run, its speed and whether it may be stuck.
+- **A coding agent's own configuration warnings** are listed under Settings › Coding agents, not in conversations.
+- **Settings:** a page's icon stands beside its title. Settings › Chat can clear old step output, and says first how much it would free.
 
 ## [0.4.0] - 2026-12-27
 

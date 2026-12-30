@@ -12,6 +12,7 @@ const NOT_IN_CATALOGUE: Record<string, string> = {
   closeToTray: 'the shell keeps its own copy; not listed for agents yet',
   'settled.autoDelete.enabled': 'kept from agents: it deletes conversations for good with no card to approve',
   'settled.autoDelete.afterHours': 'kept from agents: it deletes conversations for good with no card to approve',
+  'storage.toolOutputDays': 'kept from agents: it clears stored output for good with no card to approve',
   'mcp.allowDeletionWithoutAsking': 'guarded: an agent may not change what agents may do',
   'experimental.ownerComputer': "guarded: the owner's own computer",
   'permissions.default_mode': 'guarded: the default approval mode',

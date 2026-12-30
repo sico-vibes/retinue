@@ -106,6 +106,9 @@ div.settings-add-row { padding: 4px 4px 8px; }
 .runtime-entry-body .settings-row { padding-inline: 0; }
 .runtime-entry-body .settings-row-problem { padding-inline: 0; }
 .runtime-entry-body .settings-add-row { padding-inline: 0; }
+.runtime-notes { margin: 0; padding: 0; display: grid; gap: 6px; list-style: none; color: var(--text-2); font-size: var(--fs-xs); line-height: 1.45; }
+.runtime-notes li { overflow-wrap: anywhere; }
+.runtime-notes time { margin-left: 8px; color: var(--text-3); font-size: var(--fs-2xs); white-space: nowrap; }
 .settings-facts { margin: 0; display: grid; }
 .settings-facts > div { min-height: 28px; padding: 4px 0; display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
 .settings-facts dt { flex: 0 0 auto; color: var(--text-2); font-size: var(--fs-xs); }

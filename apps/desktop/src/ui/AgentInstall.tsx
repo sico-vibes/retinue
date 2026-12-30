@@ -90,12 +90,31 @@ export function elapsed(ms: number): string {
  * Whether a job is moving, in words (owner, 29 December 2026: "show real time progress so I know if they stale or not").
  * `seenAt` is when this window last saw the job change, for a daemon that does not send `lastActivityAt`.
  */
+export type LiveProgress = Partial<Pick<InstallJob, 'startedAt' | 'lastActivityAt' | 'percent' | 'bytesPerSecond' | 'stalled' | 'log'>>
+
+export const speedText = (bytesPerSecond: number) => `${bytesPerSecond >= 1_000_000 ? `${(bytesPerSecond / 1_000_000).toFixed(1)} MB` : `${Math.round(bytesPerSecond / 1000)} KB`}/s`
+
+/**
+ * The same, on one short line for a row in a list or a form: "1m 05s · 3.4 MB/s", or for how long nothing has moved. The
+ * clock lives here, so a second passing redraws only these words.
+ */
+export function ProgressPulse({ job, className }: { job: LiveProgress; className?: string }) {
+  const now = useSecondClock(true)
+  const [mounted] = useState(() => Date.now())
+  const quiet = Math.max(0, now - (Date.parse(job.lastActivityAt ?? '') || mounted))
+  // An older daemon sends no times at all: how long it has run is still true, and nothing is said about being stuck.
+  const stale = job.stalled ?? (!!job.lastActivityAt && quiet >= STALE_AFTER_MS)
+  const speed = !stale && job.bytesPerSecond ? speedText(job.bytesPerSecond) : null
+  const text = stale ? `Nothing new for ${elapsed(quiet)}. It may be stuck.` : [elapsed(now - (Date.parse(job.startedAt ?? '') || mounted)), speed].filter(Boolean).join(' · ')
+  return <span className={['progress-pulse', className, stale ? 'is-stale' : ''].filter(Boolean).join(' ')}>{text}</span>
+}
+
 export function jobPulse(job: InstallJob, now: number, startedAt: number, seenAt: number): { text: string; stale: boolean } {
   const started = Date.parse(job.startedAt ?? '') || startedAt
   const active = Date.parse(job.lastActivityAt ?? '') || seenAt
   const quiet = Math.max(0, now - active)
   const stale = job.stalled ?? quiet >= STALE_AFTER_MS
-  const speed = job.phase === 'downloading' && !stale && job.bytesPerSecond ? `${job.bytesPerSecond >= 1_000_000 ? `${(job.bytesPerSecond / 1_000_000).toFixed(1)} MB` : `${Math.round(job.bytesPerSecond / 1000)} KB`}/s` : null
+  const speed = job.phase === 'downloading' && !stale && job.bytesPerSecond ? speedText(job.bytesPerSecond) : null
   const last = stale ? `Nothing new for ${elapsed(quiet)}. It may be stuck.` : quiet < 3000 ? 'Active now' : `Last activity ${elapsed(quiet)} ago`
   return { text: [`${elapsed(now - started)} so far`, speed, last].filter(Boolean).join(' · '), stale }
 }

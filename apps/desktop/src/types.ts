@@ -195,7 +195,12 @@ export interface Runtime extends JsonRecord {
   enabled?: boolean
   disabled?: boolean
   capabilities?: JsonRecord | string[]
+  /** The coding agent's own warnings about its configuration, newest last; at most 20. */
+  notices?: RuntimeNotice[]
 }
+
+/** One start-up warning of a coding agent (deprecated or ignored configuration), kept once per text. */
+export interface RuntimeNotice { code: string; text: string; firstSeenAt?: string; lastSeenAt?: string }
 
 export interface Agent extends JsonRecord {
   id: string

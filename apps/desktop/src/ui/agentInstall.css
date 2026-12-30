@@ -20,6 +20,8 @@
 .agent-install-job.failed > svg { color: var(--status-danger-text); }
 .agent-install-job.stale > svg { color: var(--warning); }
 .agent-install-job small.agent-install-pulse { font-variant-numeric: tabular-nums; }
+.progress-pulse { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.progress-pulse.is-stale { color: var(--warning); }
 .agent-install-log { grid-column: 2; min-width: 0; }
 .agent-install-log .queue-link { padding-inline: 0; }
 .agent-install-log pre { max-height: 180px; margin: 6px 0 0; padding: 8px 10px; overflow: auto; color: var(--text-2); border-radius: var(--r-2); background: var(--surface-subtle); font: var(--fs-2xs)/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }

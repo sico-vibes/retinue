@@ -225,6 +225,9 @@ export const demoEntries: readonly DemoEntry[] = [
   ...Object.entries(pairingFailures).map(([reason, detail]) => demo(`machine-pair-${reason}`, 'Linked machines', detail, `${pairing}&demo-machine-pair=${reason}`, pairMachine)),
   demo('project-shared-settings-invalid', 'Projects', 'Shared settings file is invalid', conversation + '&open=project-settings&demo-shared=invalid'),
   demo('project-invalid-name', 'Projects', 'Project folder name is invalid', newProject, [{ type: ['input[placeholder="my-project"]', 'invalid/name'] }]),
+  demo('project-clone-progress', 'Projects', 'Clone shows how far, how long and how fast', newProject + '&clone=slow', cloneProject),
+  demo('project-clone-stuck', 'Projects', 'Clone that stopped moving: for how long, and that it may be stuck', newProject + '&clone=stuck', cloneProject),
+  demo('settings-step-output', 'Settings', 'Settings, Chat: old step output cleared after 30 days, with what it frees', `${settings('Chat')}&step-output`),
   demo('project-clone-job-failed', 'Projects', 'Clone job fails after starting', newProject + '&clone=fail', cloneProject),
   demo('project-search-invalid-pattern', 'Projects', 'Search pattern is invalid', conversation + '&open=project-search&demo-search-pattern', [{ click: 'button[aria-label="Regular expression"]' }, { type: ['input[aria-label="Search for"]', '('] }]),
   ...Object.entries(clipboardReadFailures).map(([id, message]) => demo(
@@ -456,6 +459,8 @@ export const demoEntries: readonly DemoEntry[] = [
   { id: 'agent-install-link', area: 'Coding agents', label: 'Coding agent with an install page only', url: settings('Providers', '&preset=agent-install'), steps: [{ click: 'button[aria-label="Install Grok Build"]' }] },
   fail(demo('agent-install-plan-error', 'Coding agents', 'Publisher release could not be read', settings('Providers'), [{ click: 'button[aria-label="Update Codex"]' }]), 'runtime.install.plan'),
   { id: 'agent-keep-up-to-date', area: 'Coding agents', label: 'Keep a coding agent up to date', url: settings('Providers', '&preset=agent-install'), steps: [{ click: 'button[aria-label="Update Codex"]' }, { click: 'button[aria-label="Keep Codex up to date"]' }] },
+  { id: 'agent-notes', area: 'Coding agents', label: "A coding agent's own configuration warnings, kept out of conversations", url: settings('Agents', '&agent-notes'), steps: [{ click: '.runtime-entry-head' }] },
+  { id: 'agent-updates-stuck', area: 'Updates', label: 'Coding-agent updates: running times, speed, and one that stopped moving', url: '/?no-intro&clean&agent-updates=stuck', steps: [{ click: '[data-update-pill]' }, { click: '[data-cli-updates-all]' }] },
   { id: 'providers-off', area: 'Coding agents', label: 'Optional coding agents turned off', url: settings('Providers', '&providers-off') },
   { id: 'agent-update-adopt', area: 'Coding agents', label: 'Update your own copy of a coding agent', url: settings('Providers', '&preset=agent-install'), steps: [{ click: 'button[aria-label="Update Claude Code"]' }] },
   { id: 'agent-update-busy', area: 'Coding agents', label: 'Update waits for a running turn', url: settings('Providers', '&preset=agent-install&install-busy'), steps: [{ click: 'button[aria-label="Update Codex"]' }] },

@@ -16,6 +16,7 @@ import { listenForDaemonEvents, rpc } from '../tauri'
 import { useDialogAccessibility } from './dialogFocus'
 import { useUpdatePhase, UpdateBar, useCompactUpdateBadge, type UpdateOutcome, UPDATED_NOTICE_MS } from './updatePhase'
 import { UpdateDialog } from './UpdateDialog'
+import { ProgressPulse, type LiveProgress } from './AgentInstall'
 import { BADGE_INSTALL_LABEL, BADGE_RESTARTING_LABEL, describeUpdatePhase, INSTALLED_REOPEN_MESSAGE, UPDATE_INCOMPLETE_MESSAGE } from '../updatesContract'
 import { usePlatform } from '../transport/platform'
 import { updateReopens } from './platformCopy'
@@ -42,7 +43,7 @@ interface CliUpdatesReply { checkedAt: string | null; updates: CliUpdate[] }
 interface InstallAllReply { started?: string[]; skipped?: { provider: string; reason: string }[]; joined?: boolean }
 interface InstallPlanReply { plan?: { version?: string | null; digestPrefix?: string | null; supported?: boolean; mode?: string; runsTurn?: boolean; reason?: string | null } }
 /** `line` is the installer's own latest output line, as the daemon samples it once a second. */
-type RowRun = { phase: 'queued' | 'downloading' | 'checking' | 'installing' | 'done' | 'failed' | 'skipped'; bytesDone?: number; bytesTotal?: number; reason?: string; line?: string | null }
+type RowRun = { phase: 'queued' | 'downloading' | 'checking' | 'installing' | 'done' | 'failed' | 'skipped'; bytesDone?: number; bytesTotal?: number; reason?: string; line?: string | null } & LiveProgress
 
 export const CLI_UPDATES_DISMISSED_KEY = 'retinue.cliUpdates.dismissed'
 
@@ -259,7 +260,7 @@ function CliUpdatesPopover({
       <ul className="cli-updates-list">
         {updates.map((update) => {
           const run = runs[update.provider]
-          const percent = run?.phase === 'downloading' && run.bytesTotal ? Math.min(100, Math.floor(((run.bytesDone ?? 0) / run.bytesTotal) * 100)) : null
+          const percent = !run ? null : typeof run.percent === 'number' ? Math.min(100, Math.floor(run.percent)) : run.phase === 'downloading' && run.bytesTotal ? Math.min(100, Math.floor(((run.bytesDone ?? 0) / run.bytesTotal) * 100)) : null
           const active = !!run && isActivePhase(run.phase)
           const canRunOne = runnable(update)
           const reason = !run && !needsHostOk(update) ? blockedReason(update) : null
@@ -272,7 +273,7 @@ function CliUpdatesPopover({
               </div>
               <div className="cli-updates-row-action">
                 {active && run
-                  ? <span className="cli-updates-run">{run.phase === 'queued' ? 'Waiting' : run.phase === 'downloading' ? <><UpdateBar percent={percent} />{percent != null && <small>{percent}%</small>}</> : run.phase === 'checking' ? 'Checking…' : 'Installing…'}</span>
+                  ? <span className="cli-updates-run">{run.phase === 'queued' ? 'Waiting' : run.phase === 'downloading' ? <><UpdateBar percent={percent} />{percent != null && <small>{percent}%</small>}</> : run.phase === 'checking' ? 'Checking…' : percent != null ? <><UpdateBar percent={percent} /><small>{percent}%</small></> : 'Installing…'}</span>
                   : run?.phase === 'done'
                     ? <span className="cli-updates-run is-done"><Check size={12} aria-hidden="true" />{update.latestVersion}</span>
                     : run?.phase === 'failed'
@@ -285,7 +286,8 @@ function CliUpdatesPopover({
               </div>
             </div>
             {reason && <small className="cli-updates-note" title={update.reason ?? undefined}>{reason}</small>}
-            {run && (run.phase === 'installing' || run.phase === 'failed') && run.line && <small className="cli-updates-note cli-updates-line" title={run.line}>{run.line}</small>}
+            {active && run && run.phase !== 'queued' && <small className="cli-updates-note cli-updates-live">{run.phase === 'installing' && run.line && !run.stalled && <span className="cli-updates-line" title={run.line}>{run.line}</span>}<ProgressPulse job={run} /></small>}
+            {run && run.phase === 'failed' && run.line && <small className="cli-updates-note cli-updates-line" title={run.line}>{run.line}</small>}
             {run && run.phase === 'failed' && !run.line && run.reason && <small className="cli-updates-note is-failed">{run.reason}</small>}
           </li>
         })}
@@ -367,7 +369,7 @@ export function UpdatePill({ onOpenAgents, onOpenUpdates, appEnabled = true, aff
     void listenForDaemonEvents((event) => {
       if (event.type === 'runtime.updates.changed') { void load(); return }
       if (event.type !== 'runtime.install.changed' || !runningRef.current) return
-      const payload = (event.payload ?? {}) as { provider?: string; phase?: string; bytesDone?: number; bytesTotal?: number; line?: string | null; error?: string | null }
+      const payload = (event.payload ?? {}) as { provider?: string; phase?: string; bytesDone?: number; bytesTotal?: number; line?: string | null; error?: string | null } & LiveProgress
       const provider = payload.provider
       if (!provider || !payload.phase) return
       const phase: RowRun['phase'] = payload.phase === 'cancelled' ? 'failed' : payload.phase as RowRun['phase']
@@ -378,6 +380,7 @@ export function UpdatePill({ onOpenAgents, onOpenUpdates, appEnabled = true, aff
           bytesDone: payload.bytesDone,
           bytesTotal: payload.bytesTotal,
           line: typeof payload.line === 'string' ? payload.line : current[provider].line,
+          startedAt: payload.startedAt, lastActivityAt: payload.lastActivityAt, percent: payload.percent, bytesPerSecond: payload.bytesPerSecond, stalled: payload.stalled,
           reason: typeof payload.error === 'string' ? payload.error : payload.phase === 'cancelled' ? 'The update was cancelled.' : current[provider].reason,
         },
       } : current)

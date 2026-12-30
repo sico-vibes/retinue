@@ -180,7 +180,8 @@ function StepDetail({ item, detail: fetched, onDiff }: { item: ConversationItem;
   const diff = text(detail.diff)
   const isCommand = activityCategory(item) === 'command'
   const waitingNote = running && isCommand && !output ? outputStreaming(provider).note : null
-  if (!blocks.length && !diff && !safeOutput && !waitingNote) return <p className="activity-step-empty">The agent did not report details for this step.</p>
+  const cleared = clearedOutput(item, detail)
+  if (!blocks.length && !diff && !safeOutput && !waitingNote && !cleared) return <p className="activity-step-empty">The agent did not report details for this step.</p>
   return <div className="activity-step-detail">
     {blocks.filter((block) => ['Command', 'Tool', 'Input', 'Query', 'Pattern', 'URL', 'Path', 'Progress'].includes(block.label)).map((block) => <div key={block.label} className="activity-step-block">
       <span>{block.label}</span>
@@ -188,6 +189,7 @@ function StepDetail({ item, detail: fetched, onDiff }: { item: ConversationItem;
     </div>)}
     {safeOutput && <OutputBlock value={safeOutput.text} running={running} />}
     {waitingNote && <p className="activity-step-note">{waitingNote}</p>}
+    {cleared && <p className="activity-step-note">{cleared}</p>}
     {blocks.filter((block) => !['Command', 'Tool', 'Input', 'Query', 'Pattern', 'URL', 'Path', 'Progress'].includes(block.label)).map((block) => <div key={block.label} className="activity-step-block">
       <span>{block.label}</span>
       {block.mono ? <pre>{block.value}</pre> : <p>{block.value}</p>}
@@ -196,6 +198,14 @@ function StepDetail({ item, detail: fetched, onDiff }: { item: ConversationItem;
     {hidden && <small className="activity-step-note">Possible keys and passwords are hidden here. The agent's full output is unchanged.</small>}
     {diff && <div className="activity-step-block"><span>Diff</span><pre className="diff">{diff}</pre>{onDiff && <button type="button" className="ghost-button small" onClick={() => onDiff(text(detail.path) ?? 'Reported change', diff)}>Open diff</button>}</div>}
   </div>
+}
+
+/** Old output the owner chose to clear (Settings › Chat › Old step output): the step stays, and says what is gone. */
+function clearedOutput(item: ConversationItem, detail: JsonRecord): string | null {
+  const row = detail.outputRemoved === true ? detail : item.activity as JsonRecord | undefined
+  if (row?.outputRemoved !== true) return null
+  const bytes = typeof row.outputBytes === 'number' ? row.outputBytes : 0
+  return `The output was cleared to save space${bytes >= 1000 ? ` (${bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} MB` : `${Math.round(bytes / 1000)} KB`})` : ''}.`
 }
 
 /** The step's title as a line: a bold verb, the target (monospace for a command, path or pattern), and an edit's size. */
