@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({ rpc: vi.fn() }))
 vi.mock('../tauri', async (original) => ({ ...(await original<typeof import('../tauri')>()), rpc: h.rpc }))
 
 import { ProgressPulse } from './AgentInstall'
+import { NewProjectOnMachine } from './MachineRemote'
 import { CloneProgress } from './ProjectSources'
 import { StepOutputSetting, stepOutputDays, stepOutputLine } from './StepOutputSetting'
 
@@ -45,6 +46,32 @@ describe('a running job on one line', () => {
     await show(<CloneProgress job={{ startedAt: ago(4), lastActivityAt: ago(0), percent: 43.7 }} where="Laptop" />)
     expect(host.textContent).toContain('Cloning on Laptop 43%')
     expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('43')
+  })
+})
+
+describe('a clone on another computer', () => {
+  it('drops the warning about a missed answer once the next one arrives', async () => {
+    const job = { id: 'j1', url: 'u', target: '/shared/repo', state: 'running', detail: null, project: null, startedAt: ago(4), lastActivityAt: ago(0) }
+    let answers = false
+    h.rpc.mockImplementation(async (method: string) => {
+      if (method === 'machine.project.browse') return { base: '/shared', path: '/shared', parent: null, entries: [], truncated: false }
+      if (method === 'machine.clone.status' && !answers) throw new Error('Laptop did not answer in time.')
+      return { job }
+    })
+    const machine = { id: 'm1', name: 'Laptop', bots: [] } as unknown as Parameters<typeof NewProjectOnMachine>[0]['machine']
+    await show(<NewProjectOnMachine machine={machine} initialMode="clone" onClose={() => undefined} onStarted={() => undefined} />)
+    const input = document.querySelector('input[placeholder^="https://"]') as HTMLInputElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'https://github.com/o/repo.git')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { [...document.querySelectorAll('button')].find((button) => button.textContent === 'Clone')!.click(); await Promise.resolve() })
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(document.querySelector('.new-project-error')?.textContent).toContain('did not answer')
+    answers = true
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(document.querySelector('.new-project-error')).toBeNull()
+    expect(document.querySelector('.machine-clone.running')).not.toBeNull()
   })
 })
 

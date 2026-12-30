@@ -77,6 +77,8 @@ export function NewProjectOnMachine({ machine, onClose, onStarted, initialMode =
         const next = reply?.job
         if (!next) return
         setJob(next)
+        // One missed answer is not a failed clone: the next answer clears it.
+        setProblem(null)
         if (next.state === 'done' && next.project) setMade(next.project)
       }).catch((reason) => setProblem(reasonText(reason, `${machine.name} stopped answering about the clone.`)))
     }, 2000)
