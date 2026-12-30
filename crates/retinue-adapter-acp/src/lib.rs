@@ -2447,7 +2447,10 @@ fn resume_rejected_evidence(message: &str) -> bool {
     // with "session ses_x does not belong to cwd". A conversation moves folder when
     // its task copy is merged, and it carries on in a fresh session.
     (message.contains("session") || message.contains("resume"))
-        && ["not found", "expired", "does not exist", "unknown id", "unknown session", "not loaded", "does not belong to cwd"]
+        && [
+            "not found", "expired", "does not exist", "unknown id", "unknown session", "not loaded",
+            "does not belong to cwd", "is archived", "has been archived", "was archived",
+        ]
             .iter()
             .any(|evidence| message.contains(evidence))
 }
@@ -2459,6 +2462,12 @@ mod tests {
     #[test]
     fn a_session_grok_no_longer_has_loaded_counts_as_a_rejected_resume() {
         assert!(resume_rejected_evidence("unknown session id 7f3 is not loaded in this process; call session/load or session/resume first"));
+    }
+
+    #[test]
+    fn an_archived_stored_session_counts_as_a_rejected_resume() {
+        assert!(resume_rejected_evidence("session ses_1 is archived. Restore it before resuming."));
+        assert!(!resume_rejected_evidence("the session archive contains three files"));
     }
 
     #[test]

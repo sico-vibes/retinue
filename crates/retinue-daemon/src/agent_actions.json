@@ -721,6 +721,12 @@
       "why": "Cancels a pending automatic retry."
     },
     {
+      "method": "turn.dismiss",
+      "status": "allowed",
+      "level": "chat",
+      "why": "Marks or unmarks a failed or cancelled turn as dismissed in the conversation view."
+    },
+    {
       "method": "session.resume",
       "status": "allowed",
       "level": "chat",

@@ -162,6 +162,12 @@ pub(crate) fn persist_runtime_discovery(
             if previous["authState"] == SIGN_IN_FAILED {
                 inherit_sign_in_failure(&mut value, previous);
             }
+            // Configuration warnings belong to the runtime, not the last scan.
+            if let Some(notices) = previous.get("notices").filter(|notices| notices.is_array()) {
+                if let Some(fields) = value.as_object_mut() {
+                    fields.insert("notices".into(), notices.clone());
+                }
+            }
         }
         // A retired row that answers again (the CLI reinstalled at the same path)
         // is live once more.

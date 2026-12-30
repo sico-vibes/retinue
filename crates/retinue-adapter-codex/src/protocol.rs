@@ -82,6 +82,7 @@ pub const METHODS: &[MethodUse] = &[
     MethodUse { method: "initialize", direction: Direction::Send, at: "src/lib.rs:721" },
     MethodUse { method: "thread/start", direction: Direction::Send, at: "src/lib.rs:659,1519" },
     MethodUse { method: "thread/resume", direction: Direction::Send, at: "src/lib.rs:653,1576" },
+    MethodUse { method: "thread/unarchive", direction: Direction::Send, at: "src/lib.rs:914" },
     MethodUse { method: "thread/read", direction: Direction::Send, at: "src/lib.rs:1860" },
     MethodUse { method: "turn/start", direction: Direction::Send, at: "src/lib.rs:1703" },
     MethodUse { method: "turn/steer", direction: Direction::Send, at: "src/lib.rs:1784" },
@@ -112,6 +113,12 @@ pub const METHODS: &[MethodUse] = &[
     MethodUse { method: "item/commandExecution/outputDelta", direction: Direction::Handle, at: "src/lib.rs:1020" },
     MethodUse { method: "item/mcpToolCall/progress", direction: Direction::Handle, at: "src/lib.rs:1024" },
     MethodUse { method: "thread/name/updated", direction: Direction::Handle, at: "src/lib.rs:1014" },
+    // The provider's own warnings and deprecations: kept on the runtime row or
+    // posted once in a conversation, never raw provider JSON.
+    MethodUse { method: "warning", direction: Direction::Handle, at: "src/lib.rs:1204" },
+    MethodUse { method: "guardianWarning", direction: Direction::Handle, at: "src/lib.rs:1204" },
+    MethodUse { method: "configWarning", direction: Direction::Handle, at: "src/lib.rs:1204" },
+    MethodUse { method: "deprecationNotice", direction: Direction::Handle, at: "src/lib.rs:1204" },
     // The provider's own task list for the turn, complete each time.
     MethodUse { method: "turn/plan/updated", direction: Direction::Handle, at: "src/lib.rs:1015" },
 ];

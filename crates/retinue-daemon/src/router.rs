@@ -811,6 +811,7 @@ async fn dispatch_inner(st: &AppState, method: &str, p: Value) -> Result<Value, 
         "session.handoff.draft" => handoff_draft(st, &p),
         "session.branch" => knowledge::branch(st, &p).await,
         "turn.retry.cancel" => retry::cancel_rpc(st, &p).await,
+        "turn.dismiss" => turn_dismiss(st, &p).await,
         // 14 December 2026: the "Copy error details" block, built by the daemon
         // from the same facts as the troubleshooting report. Read-only and
         // content-free; `reported` says whether the turn's `turn.failed`

@@ -96,6 +96,10 @@ struct SharedProcess {
     unparsed_tail: Mutex<String>,
     /// A wedged process that must not serve a replacement connection.
     retired: AtomicBool,
+    /// Start-up configuration warnings that arrived before a thread existed
+    /// (`configWarning` and `deprecationNotice` carry no thread id in the
+    /// schema). Delivered to the first connection registered for this process.
+    pending_notices: Mutex<Vec<AgentEvent>>,
 }
 
 #[derive(Clone)]
@@ -449,6 +453,7 @@ impl CodexAdapter {
             unparsed_lines: AtomicU32::new(0),
             unparsed_tail: Mutex::new(String::new()),
             retired: AtomicBool::new(false),
+            pending_notices: Mutex::new(Vec::new()),
         });
         let reader = process.clone();
         tokio::spawn(async move {
@@ -477,8 +482,28 @@ impl CodexAdapter {
                 }
                 let p = &v["params"];
                 let thread_id = p["threadId"].as_str().unwrap_or("");
-                let Some(r) = reader.routes.lock().await.get(thread_id).and_then(Weak::upgrade) else {
+                let route = {
+                    let routes = reader.routes.lock().await;
+                    routes.get(thread_id).and_then(Weak::upgrade)
+                };
+                let Some(r) = route else {
                     if asks { let _ = refuse_request(&reader, &v["id"]).await; }
+                    // A process-wide configuration warning has no thread id in
+                    // the schema. Give it to the first open connection, or keep
+                    // it until one registers.
+                    if matches!(method, "warning" | "configWarning" | "deprecationNotice") {
+                        if let Some(event @ AgentEvent::Notice { kind: NoticeKind::Config, .. }) = map_notification(method, p) {
+                            let target = {
+                                let routes = reader.routes.lock().await;
+                                routes.values().filter_map(Weak::upgrade).next()
+                            };
+                            if let Some(target) = target {
+                                let _ = target.events.enqueue(event);
+                            } else {
+                                push_pending_notice(&mut *reader.pending_notices.lock().await, event);
+                            }
+                        }
+                    }
                     continue;
                 };
                 if request_id.is_some() && method == "item/tool/requestUserInput" {
@@ -742,6 +767,13 @@ impl CodexAdapter {
         self.detach_route(c, None, true).await;
     }
 
+    async fn drain_pending_notices(c: &Conn) {
+        let pending = std::mem::take(&mut *c.process.pending_notices.lock().await);
+        for event in pending {
+            let _ = c.events.enqueue(event);
+        }
+    }
+
     async fn detach_route(&self, c: &Arc<Conn>, provider_id: Option<&str>, shutdown_when_empty: bool) -> bool {
         let gate = self.process_gate(&c.process_key).await;
         let _gate = gate.lock().await;
@@ -823,6 +855,7 @@ impl CodexAdapter {
         };
         new.turn.lock().await.thread_id = Some(id.clone());
         new.process.routes.lock().await.insert(id.clone(), Arc::downgrade(&new));
+        Self::drain_pending_notices(&new).await;
         if fresh {
             let _ = new.events.enqueue(AgentEvent::SessionStarted { provider_session_id: id.clone() });
             let _ = new.events.enqueue(AgentEvent::ContextChanged { reason: ContextChangeReason::FreshSession, context_lost: true });
@@ -876,6 +909,7 @@ impl CodexAdapter {
         Ok(())
     }
     async fn startup_call(c: &Conn, method: &str, params: Value) -> Result<Value, AdapterError> {
+        let resume_params = (method == "thread/resume").then(|| params.clone());
         let result = match Self::initialize(c).await {
             Ok(()) => Self::call(c, method, params).await,
             Err(e) => Err(e),
@@ -885,6 +919,15 @@ impl CodexAdapter {
                 if method == "thread/resume" && context_exhausted_evidence(&message) =>
             {
                 Err(AdapterError::ContextExhausted)
+            }
+            // An archived thread is one call away: unarchive the exact thread we
+            // asked to resume, once, then resume it once more. Never unarchive a
+            // thread named only by an error message. A failure falls through to
+            // the existing fresh-session path.
+            Err(AdapterError::Rejected(message))
+                if method == "thread/resume" && archived_evidence(&message) =>
+            {
+                Self::unarchive_and_resume(c, resume_params.unwrap_or(Value::Null)).await
             }
             Err(AdapterError::Rejected(message))
                 if method == "thread/resume" && resume_rejected_evidence(&message) =>
@@ -904,6 +947,21 @@ impl CodexAdapter {
                 Err(AdapterError::ResumeFailed(format!("{step} timed out")))
             }
             other => other,
+        }
+    }
+    /// One archived resume: `thread/unarchive` for the same thread id we just
+    /// asked to resume, then one `thread/resume`. Any failure is reported as
+    /// `ResumeRejected` so the caller starts a fresh session.
+    async fn unarchive_and_resume(c: &Conn, resume_params: Value) -> Result<Value, AdapterError> {
+        let Some(thread_id) = resume_params["threadId"].as_str().filter(|id| !id.is_empty()) else {
+            return Err(AdapterError::ResumeRejected);
+        };
+        if Self::call(c, "thread/unarchive", json!({"threadId": thread_id})).await.is_err() {
+            return Err(AdapterError::ResumeRejected);
+        }
+        match Self::call(c, "thread/resume", resume_params).await {
+            Ok(thread) => Ok(thread),
+            Err(_) => Err(AdapterError::ResumeRejected),
         }
     }
     fn start_params(cwd: &Path, options: &ExecOptions) -> Value {
@@ -975,6 +1033,24 @@ impl CodexAdapter {
     }
 }
 
+/// How many process-wide configuration notices wait for their first connection.
+const PENDING_NOTICES_LIMIT: usize = 20;
+
+fn push_pending_notice(pending: &mut Vec<AgentEvent>, event: AgentEvent) {
+    let text = match &event {
+        AgentEvent::Notice { text, .. } => text.clone(),
+        _ => return,
+    };
+    if pending.iter().any(|existing| matches!(existing, AgentEvent::Notice { text: existing, .. } if *existing == text)) {
+        return;
+    }
+    pending.push(event);
+    if pending.len() > PENDING_NOTICES_LIMIT {
+        let overflow = pending.len() - PENDING_NOTICES_LIMIT;
+        pending.drain(0..overflow);
+    }
+}
+
 impl SharedProcess {
     /// A transport that cannot write cannot complete any request. Fail every
     /// request in flight at once with the same clear error, instead of leaving
@@ -1020,10 +1096,21 @@ fn steer_stale_evidence(message: &str) -> bool {
         .any(|evidence| message.contains(evidence))
 }
 
+fn archived_evidence(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    (message.contains("thread") || message.contains("session"))
+        && ["is archived", "has been archived", "was archived"]
+            .iter()
+            .any(|evidence| message.contains(evidence))
+}
+
 fn resume_rejected_evidence(message: &str) -> bool {
     let message = message.to_ascii_lowercase();
     (message.contains("thread") || message.contains("session"))
-        && ["not found", "expired", "does not exist", "unknown id"]
+        && [
+            "not found", "expired", "does not exist", "unknown id",
+            "is archived", "has been archived", "was archived",
+        ]
             .iter()
             .any(|evidence| message.contains(evidence))
 }
@@ -1201,7 +1288,14 @@ fn is_reasoning(method: &str, p: &Value) -> bool {
 
 fn map_notification(method: &str, p: &Value) -> Option<AgentEvent> {
     match method {
-        "warning" | "guardianWarning" => p["message"].as_str().map(str::trim).filter(|text| !text.is_empty()).map(|text| AgentEvent::Notice { text: text.to_owned() }),
+        // A safety warning is never hidden, whatever its words.
+        "guardianWarning" => p["message"].as_str().map(str::trim).filter(|text| !text.is_empty())
+            .map(|text| AgentEvent::Notice { text: text.to_owned(), kind: NoticeKind::Conversation }),
+        "warning" => p["message"].as_str().map(str::trim).filter(|text| !text.is_empty())
+            .map(|text| { let kind = notice_kind(text); AgentEvent::Notice { text: text.to_owned(), kind } }),
+        // The schema's own configuration notices: the agent's configuration, not this thread.
+        "configWarning" | "deprecationNotice" => p["summary"].as_str().map(str::trim).filter(|text| !text.is_empty())
+            .map(|text| AgentEvent::Notice { text: text.to_owned(), kind: NoticeKind::Config }),
         "thread/name/updated" => p["threadName"]
             .as_str()
             .map(|title| AgentEvent::SessionTitle { title: title.to_owned() }),
@@ -1787,6 +1881,7 @@ impl AgentAdapter for CodexAdapter {
         };
         c.turn.lock().await.thread_id = Some(tid.clone());
         c.process.routes.lock().await.insert(tid.clone(), Arc::downgrade(&c));
+        Self::drain_pending_notices(&c).await;
         let hash = instruction_sha256(q.exec_options.instructions.as_deref().unwrap_or(""));
         Self::set_thread_meta(&c, &t, hash.clone(), hash.clone(), true).await;
         self.thread_instruction_hashes
@@ -1838,6 +1933,7 @@ impl AgentAdapter for CodexAdapter {
             .to_owned();
         c.turn.lock().await.thread_id = Some(id.clone());
         c.process.routes.lock().await.insert(id.clone(), Arc::downgrade(&c));
+        Self::drain_pending_notices(&c).await;
         let installed = self
             .thread_instruction_hashes
             .lock()
@@ -2318,6 +2414,7 @@ mod tests {
             unparsed_lines: AtomicU32::new(0),
             unparsed_tail: Mutex::new(String::new()),
             retired: AtomicBool::new(false),
+            pending_notices: Mutex::new(Vec::new()),
         })
     }
 
@@ -2367,6 +2464,28 @@ mod tests {
     /// T3 Code chose two minutes for the same shared app-server; 30 seconds was
     /// too eager for an ordinary pause between two messages.
     #[test]
+    fn pending_config_notices_are_bounded_and_deduplicated() {
+        fn texts(pending: &[AgentEvent]) -> Vec<&str> {
+            pending.iter().filter_map(|event| match event {
+                AgentEvent::Notice { text, .. } => Some(text.as_str()),
+                _ => None,
+            }).collect()
+        }
+        let mut pending = Vec::new();
+        for index in 0..25 {
+            push_pending_notice(&mut pending, AgentEvent::Notice { text: format!("warning {index}"), kind: NoticeKind::Config });
+        }
+        assert_eq!(pending.len(), PENDING_NOTICES_LIMIT);
+        assert_eq!(texts(&pending).first(), Some(&"warning 5"), "the oldest notices are dropped");
+        assert_eq!(texts(&pending).last(), Some(&"warning 24"));
+        push_pending_notice(&mut pending, AgentEvent::Notice { text: "warning 24".into(), kind: NoticeKind::Config });
+        assert_eq!(pending.len(), PENDING_NOTICES_LIMIT, "a repeat of the same text is skipped");
+        push_pending_notice(&mut pending, AgentEvent::Notice { text: "warning 25".into(), kind: NoticeKind::Config });
+        assert_eq!(texts(&pending).first(), Some(&"warning 6"));
+        assert_eq!(texts(&pending).last(), Some(&"warning 25"));
+    }
+
+    #[test]
     fn a_shared_app_server_idles_for_two_minutes_before_it_is_released() {
         assert_eq!(SHARED_PROCESS_IDLE_SHUTDOWN, std::time::Duration::from_secs(120));
         assert_eq!(CodexAdapter::default().idle_shutdown(), std::time::Duration::from_secs(120));
@@ -2395,7 +2514,20 @@ mod tests {
         assert!(map_notification("item/completed", &json!({"item":{"type":"reasoning","id":"rs"}})).is_none());
         assert!(is_reasoning("item/started", &json!({"item":{"type":"reasoning","id":"rs"}})) && is_reasoning("item/reasoning/textDelta", &json!({"delta":"hm"})), "but the turn is not silent");
         assert!(!is_reasoning("item/started", &json!({"item":{"type":"agentMessage","text":""}})));
-        assert!(matches!(map_notification("warning", &json!({"threadId":"t","message":" Long threads can be less accurate. "})), Some(AgentEvent::Notice { text }) if text == "Long threads can be less accurate."));
+        assert!(matches!(map_notification("warning", &json!({"threadId":"t","message":" Long threads can be less accurate. "})), Some(AgentEvent::Notice { text, kind: NoticeKind::Conversation }) if text == "Long threads can be less accurate."));
+        for text in [
+            "`[features].multi_agent` is deprecated.",
+            "features.rmcp_client is ignored",
+            "Under-development features enabled: something",
+        ] {
+            assert!(matches!(map_notification("warning", &json!({"message": text})), Some(AgentEvent::Notice { kind: NoticeKind::Config, .. })), "{text}");
+        }
+        assert!(matches!(map_notification("guardianWarning", &json!({"threadId":"t","message":"deprecated feature reported"})), Some(AgentEvent::Notice { kind: NoticeKind::Conversation, .. })), "a guardian warning is never hidden");
+        assert!(matches!(map_notification("configWarning", &json!({"summary":"Ignored setting"})), Some(AgentEvent::Notice { kind: NoticeKind::Config, .. })));
+        assert!(matches!(map_notification("deprecationNotice", &json!({"summary":"Old option"})), Some(AgentEvent::Notice { kind: NoticeKind::Config, .. })));
+        assert!(archived_evidence("session 01a2 is archived. Run `codex unarchive 01a2` to unarchive it first."));
+        assert!(!archived_evidence("thread not found"));
+        assert!(resume_rejected_evidence("session is archived"));
         let title = |item: Value| match map_notification("item/started", &json!({"item":item})) { Some(AgentEvent::ToolStarted { title, .. }) => title, other => panic!("{other:?}") };
         assert_eq!(title(json!({"type":"commandExecution","id":"c","command":"npm test"})), "Ran npm test");
         assert_eq!(title(json!({"type":"mcpToolCall","id":"m","server":"retinue","tool":"message_blob"})), "retinue · message_blob");

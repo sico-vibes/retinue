@@ -175,6 +175,25 @@ export function normalizeQueueState(value: unknown): PromptQueueState {
   return { items: Array.isArray(source.items) ? source.items.filter(isQueuedPrompt) : [], paused: source.paused === true }
 }
 
+/** One configuration warning kept on a runtime row, bounded and deduplicated there. */
+export interface RuntimeNotice {
+  code: string
+  text: string
+  firstSeenAt: string
+  lastSeenAt: string
+}
+
+export type ProblemAction = 'retry' | 'sign_in' | 'update_agent' | 'new_conversation' | 'hand_over' | 'open_settings' | 'open_logs' | 'rescan'
+
+/** One problem object for a failed turn: a plain line and the next steps the daemon offers. */
+export interface TurnProblem {
+  code: string
+  line: string
+  actions: ProblemAction[]
+  retryable: boolean
+  healing: { state: 'trying' | 'healed' | 'gave_up'; what: string } | null
+}
+
 export interface Runtime extends JsonRecord {
   id: string
   provider: string
@@ -198,9 +217,6 @@ export interface Runtime extends JsonRecord {
   /** The coding agent's own warnings about its configuration, newest last; at most 20. */
   notices?: RuntimeNotice[]
 }
-
-/** One start-up warning of a coding agent (deprecated or ignored configuration), kept once per text. */
-export interface RuntimeNotice { code: string; text: string; firstSeenAt?: string; lastSeenAt?: string }
 
 export interface Agent extends JsonRecord {
   id: string
@@ -308,6 +324,8 @@ export interface MessageMeta extends JsonRecord {
   /** `blob_created` notices: the new bot and the name it was given. */
   agentId?: string
   name?: string
+  /** Provider notices: `config` warnings belong on the runtime row; `conversation` notices stay visible. */
+  noticeKind?: 'config' | 'conversation'
 }
 
 export interface UserQuestion extends JsonRecord {
@@ -350,7 +368,11 @@ export interface PlanItem { text: string; status: PlanItemStatus }
 /** The turn's own task list: the whole list on every update, replaced rather than patched. */
 export interface TurnPlan { items: PlanItem[]; updatedAt?: string }
 /** A turn row of a conversation. `plan` is present while the turn has a task list. */
-export interface SessionTurn extends JsonRecord { plan?: TurnPlan }
+export interface SessionTurn extends JsonRecord {
+  plan?: TurnPlan
+  problem?: TurnProblem | null
+  dismissedAt?: string | null
+}
 
 /** Per-conversation execution pins. Absent speed/mode keys follow the blob. */
 export interface SessionModelLock {

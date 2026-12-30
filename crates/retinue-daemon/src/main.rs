@@ -225,6 +225,8 @@ mod integrity;
 // main.rs areas, split out on 29 November 2026. Each re-exports into the crate root so
 // existing paths (`crate::dispatch`, `super::new_session`) keep working.
 mod provider_errors;
+mod problem;
+mod network;
 mod background_work;
 mod telemetry;
 mod runtimes;

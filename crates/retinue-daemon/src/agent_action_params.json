@@ -2457,6 +2457,39 @@
     "groupId": "<id>"
    },
    "returns": "{group}. Sends are refused afterwards."
+  },
+  "turn.dismiss": {
+   "source": [
+    "sessions.rs"
+   ],
+   "params": {
+    "type": "object",
+    "properties": {
+     "sessionId": {
+      "type": "string",
+      "description": "The conversation, from session.list."
+     },
+     "turnId": {
+      "type": "string",
+      "description": "A turn in that conversation that ended in error or was cancelled."
+     },
+     "dismissed": {
+      "type": "boolean",
+      "description": "True to hide the failed turn, false to show it again."
+     }
+    },
+    "required": [
+     "sessionId",
+     "turnId",
+     "dismissed"
+    ]
+   },
+   "example": {
+    "sessionId": "<id>",
+    "turnId": "<id>",
+    "dismissed": true
+   },
+   "returns": "{ok, dismissedAt}"
   }
  }
 }

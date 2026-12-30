@@ -821,6 +821,13 @@
       "params": null
     },
     {
+      "method": "turn.dismiss",
+      "class": "chat",
+      "minTier": "chat",
+      "why": "Marks or unmarks a failed or cancelled turn as dismissed in the conversation view.",
+      "params": null
+    },
+    {
       "method": "turn.errorDetails",
       "class": "never",
       "minTier": null,

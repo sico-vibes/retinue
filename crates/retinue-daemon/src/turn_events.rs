@@ -131,13 +131,19 @@ pub(crate) async fn finish_turn_failed(
             let _ = st.db.watchdog_interrupted(sid);
             retry::note_failure(st, sid, turn_id, failure_class, "");
         }
+        // An offline failure gets the existing transient retry queue; its
+        // problem code still comes from the offline evidence itself.
+        crate::network::note_offline_failure(st, sid, turn_id, failure_class, detail.as_deref()).await;
         retry::after_failed_turn(st, sid, Some(turn_id)).await;
     }
-    let recovering = st.db.turn_data(turn_id).unwrap_or(Value::Null)["recoveryHandled"] == true;
-    let delivery = st.db.turn_data(turn_id).unwrap_or(Value::Null)["delivery"].clone();
+    let data = st.db.turn_data(turn_id).unwrap_or(Value::Null);
+    let recovering = data["recoveryHandled"] == true;
+    let delivery = data["delivery"].clone();
     let state = st.db.session_state(sid).ok().flatten().unwrap_or_else(|| session_state.to_owned());
+    let provider = st.db.session_brief(sid).ok().and_then(|row| row["provider"].as_str().map(str::to_owned)).unwrap_or_default();
+    let problem = crate::problem::problem_json(failure_class, detail.as_deref(), &provider, data.get("retryDecision").filter(|value| !value.is_null()), delivery.as_str());
     if let Ok(summary) = st.db.session_event_summary(sid) { st.emit("session.changed", summary).await; }
-    st.emit("turn.error", json!({"sessionId":sid,"turnId":turn_id,"message":public_message,"failureClass":failure_class,"step":step,"detail":detail,"state":state,"recoveryHandled":recovering,"delivery":delivery})).await;
+    st.emit("turn.error", json!({"sessionId":sid,"turnId":turn_id,"message":public_message,"failureClass":failure_class,"step":step,"detail":detail,"state":state,"recoveryHandled":recovering,"delivery":delivery,"problem":problem})).await;
 }
 
 /// The files of the step a Codex file-change request belongs to: the request itself names
@@ -1140,6 +1146,14 @@ async fn listen<F>(
                 if let Ok(summary) = st.db.session_event_summary(&sid) {
                     st.emit("session.changed", summary).await;
                 }
+                let turn_data = turn.as_deref().and_then(|id| st.db.turn_data(id).ok()).unwrap_or(Value::Null);
+                let problem = crate::problem::problem_json(
+                    "context",
+                    None,
+                    &provider,
+                    turn_data.get("retryDecision").filter(|value| !value.is_null()),
+                    turn_data["delivery"].as_str(),
+                );
                 (
                     "turn.error",
                     json!({
@@ -1147,7 +1161,8 @@ async fn listen<F>(
                         "turnId": turn,
                         "message": "Context window is full. Start a new conversation.",
                         "failureClass": "context",
-                        "canRetireSession": true
+                        "canRetireSession": true,
+                        "problem": problem
                     }),
                 )
             }
@@ -1159,9 +1174,18 @@ async fn listen<F>(
                 continue;
             }
             AgentEvent::BackgroundTasksChanged => { crate::background_work::refresh(&st, &sid).await; continue; }
-            AgentEvent::Notice { text } => {
-                // Codex repeats a warning with every turn; once is enough.
-                if notices.insert(text.clone()) { crate::team::note_above_turn_text(&st, &sid, &text, json!({"kind":"provider_notice"})).await; }
+            AgentEvent::Notice { text, kind } => {
+                if kind == retinue_agent_core::NoticeKind::Config {
+                    // The agent's own configuration warning: kept on the runtime
+                    // row, never written into the conversation's transcript.
+                    crate::problem::record_runtime_notice(&st, &runtime_id, &text).await;
+                } else if notices.insert(text.clone()) {
+                    // A conversation notice is posted once per conversation, also
+                    // across restarts: the stored notice is the durable record.
+                    if !st.db.session_has_provider_notice(&sid, &text).unwrap_or(false) {
+                        crate::team::note_above_turn_text(&st, &sid, &text, json!({"kind":"provider_notice","noticeKind":"conversation"})).await;
+                    }
+                }
                 continue;
             }
             AgentEvent::OwnTurnStarted { turn_id } => {
@@ -1250,7 +1274,8 @@ async fn listen<F>(
                     st.active_turns.lock().await.remove(&sid);
                     if let Ok(summary) = st.db.session_event_summary(&sid) { st.emit("session.changed", summary).await; }
                     let reported_state = if in_flight { "error".to_owned() } else { state };
-                    st.emit("turn.error", json!({"sessionId":sid,"turnId":turn,"message":message,"failureClass":failure_class,"detail":detail,"state":reported_state})).await;
+                    let problem = crate::problem::problem_json(failure_class, detail.as_deref(), &provider, None, None);
+                    st.emit("turn.error", json!({"sessionId":sid,"turnId":turn,"message":message,"failureClass":failure_class,"detail":detail,"state":reported_state,"problem":problem})).await;
                 }
                 continue;
             }
@@ -1493,8 +1518,8 @@ mod permission_and_watchdog_tests {
         tx.send(AgentEvent::TurnCompleted).await.unwrap();
         observed_event(&mut observed, "turn.completed", "s-own").await;
         tx.send(AgentEvent::OwnTurnStarted { turn_id: "turn-own".into() }).await.unwrap();
-        tx.send(AgentEvent::Notice { text: "Long threads can be less accurate.".into() }).await.unwrap();
-        tx.send(AgentEvent::Notice { text: "Long threads can be less accurate.".into() }).await.unwrap();
+        tx.send(AgentEvent::Notice { text: "Long threads can be less accurate.".into(), kind: retinue_agent_core::NoticeKind::Conversation }).await.unwrap();
+        tx.send(AgentEvent::Notice { text: "Long threads can be less accurate.".into(), kind: retinue_agent_core::NoticeKind::Conversation }).await.unwrap();
         tx.send(AgentEvent::ToolStarted { tool_call_id: "own-tool".into(), kind: "Bash".into(), title: "Ran the tests".into(), raw: json!({}), parent_tool_call_id: None }).await.unwrap();
         observed_event(&mut observed, "tool.changed", "s-own").await;
         assert_eq!(st.active_turns.lock().await.get("s-own").map(String::as_str), Some("turn-own"));
