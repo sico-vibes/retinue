@@ -486,54 +486,36 @@ pub fn normalize_opencode_go_quota(
     })
 }
 
-fn parse_period_boundary(value: Option<&Value>) -> Option<i64> {
-    let value = value?.as_str()?;
-    if value != value.trim() || !value.contains('T') {
-        return None;
-    }
-    DateTime::parse_from_rfc3339(value).ok().map(|value| value.timestamp_millis())
-}
-
-/// T3 Code `grokUsageResponseToLimits` (`apps/server/src/usage/cliproxyApi.ts:164-189`).
-/// The field shape follows T3's billing response; the live `grok usage --json`
-/// shape is unverified on this machine, so an unknown shape reads null, never
-/// a zero.
+/// `grok usage --json`'s own shape (verified on Grok Build 2.0.31):
+/// `{status, plan, period, usedPercent, resetsAt, payAsYouGo, partialFailure}`.
+/// An unknown status or a missing percentage reads null, never a zero.
 pub fn normalize_grok_quota(
     runtime_id: &str,
     account_id: &str,
     response: &Value,
     fetched_at: &str,
 ) -> Option<ProviderQuota> {
-    let config = response.get("config")?;
-    let period = config.get("currentPeriod");
-    let period_type = period
-        .and_then(|period| period["type"].as_str())
-        .map(|value| value.trim_start_matches("USAGE_PERIOD_TYPE_"));
-    let kind = match period_type {
-        Some("WEEKLY") => KIND_WEEKLY,
-        Some("MONTHLY") => KIND_MONTHLY,
-        _ => KIND_OTHER,
-    };
-    let start = parse_period_boundary(period.and_then(|period| period.get("start")));
-    let end = parse_period_boundary(period.and_then(|period| period.get("end")));
-    let duration = match (start, end) {
-        (Some(start), Some(end)) if end > start => Some(((end - start) / 60_000) as u64),
-        _ => None,
-    };
-    let mut used = config["creditUsagePercent"].as_f64().filter(|value| value.is_finite());
-    if used.is_none() && matches!(kind, KIND_WEEKLY | KIND_MONTHLY) && start.zip(end).is_some_and(|(start, end)| start < end) {
-        // Grok omits a zero percentage while keeping the complete period.
-        used = Some(0.0);
+    if response.get("status").and_then(Value::as_str) != Some("ok") {
+        return None;
     }
-    let used = used?;
-    let resets_at = period
-        .and_then(|period| period["end"].as_str())
-        .and_then(rfc3339);
-    let label = match kind {
-        KIND_WEEKLY => "Weekly",
-        KIND_MONTHLY => "Monthly",
-        _ => "Subscription",
+    let period = response
+        .get("period")
+        .and_then(Value::as_str)
+        .map(|value| value.trim().to_ascii_lowercase());
+    let (kind, label, duration) = match period.as_deref() {
+        Some("weekly") => (KIND_WEEKLY, "Weekly", Some(10_080)),
+        Some("monthly") => (KIND_MONTHLY, "Monthly", Some(30 * 24 * 60)),
+        Some("daily") => (KIND_OTHER, "Daily", Some(24 * 60)),
+        _ => (KIND_OTHER, "Subscription", None),
     };
+    let used = response
+        .get("usedPercent")
+        .and_then(Value::as_f64)
+        .filter(|value| value.is_finite() && *value >= 0.0)?;
+    let resets_at = response
+        .get("resetsAt")
+        .and_then(Value::as_str)
+        .and_then(rfc3339);
     let window = window(
         "subscription",
         kind,
@@ -899,29 +881,36 @@ mod tests {
     }
 
     #[test]
-    fn grok_billing_shape_maps_period_kind_and_omitted_zero() {
+    fn grok_cli_shape_maps_percent_period_and_reset() {
+        // The real `grok usage --json` answer, seen on Grok Build 2.0.31.
         let quota = normalize_grok_quota("rt-grok", "", &json!({
-            "config": {
-                "creditUsagePercent": 42.5,
-                "currentPeriod": {
-                    "type": "USAGE_PERIOD_TYPE_WEEKLY",
-                    "start": "2026-12-07T00:00:00Z",
-                    "end": "2026-12-14T00:00:00Z"
-                }
-            }
-        }), "2026-12-11T00:00:00Z").unwrap();
+            "status": "ok",
+            "plan": "Premium",
+            "period": "weekly",
+            "usedPercent": 28.992416034669557,
+            "resetsAt": "2027-01-05T21:09:26Z",
+            "payAsYouGo": {"mode": "unlimited", "usedCents": 0},
+            "partialFailure": null
+        }), "2026-12-31T00:00:00Z").unwrap();
+        assert_eq!(quota.provider, "grok");
         assert_eq!(quota.windows[0].kind, "weekly");
-        assert_eq!(quota.windows[0].used_percent, 43);
+        assert_eq!(quota.windows[0].used_percent, 29);
         assert_eq!(quota.windows[0].window_duration_mins, Some(10_080));
-        assert!(quota.windows[0].resets_at.is_some());
-        let omitted = normalize_grok_quota("rt", "", &json!({
-            "config": {"currentPeriod": {
-                "type": "USAGE_PERIOD_TYPE_MONTHLY",
-                "start": "2026-12-01T00:00:00Z",
-                "end": "2027-01-01T00:00:00Z"
-            }}
+        assert_eq!(quota.windows[0].resets_at.as_deref(), Some("2027-01-05T21:09:26+00:00"));
+        assert_eq!(quota.limits[0].label, "Grok Build");
+        assert_eq!(quota.limits[0].primary.as_ref().unwrap().id, "subscription");
+
+        let monthly = normalize_grok_quota("rt", "", &json!({
+            "status": "ok", "period": "monthly", "usedPercent": 0.4, "resetsAt": "2027-02-01T00:00:00Z"
         }), "now").unwrap();
-        assert_eq!(omitted.windows[0].used_percent, 0);
+        assert_eq!(monthly.windows[0].kind, "monthly");
+        assert_eq!(monthly.windows[0].used_percent, 0);
+
+        // An error status, a missing percentage or a negative reading is null, never zero.
+        assert!(normalize_grok_quota("rt", "", &json!({"status": "error", "usedPercent": 0}), "now").is_none());
+        assert!(normalize_grok_quota("rt", "", &json!({"status": "ok"}), "now").is_none());
+        assert!(normalize_grok_quota("rt", "", &json!({"status": "ok", "usedPercent": null}), "now").is_none());
+        assert!(normalize_grok_quota("rt", "", &json!({"status": "ok", "usedPercent": -1}), "now").is_none());
         assert!(normalize_grok_quota("rt", "", &json!({"config": {}}), "now").is_none());
     }
 
@@ -955,7 +944,7 @@ mod tests {
     fn a_failed_or_unknown_reading_is_null_not_zero() {
         assert!(normalize_codex_quota("rt", "", &json!({"rateLimits": {}}), "now").is_none());
         assert!(normalize_opencode_go_quota("rt", "", &json!({"usage": {}}), "now").is_none());
-        assert!(normalize_grok_quota("rt", "", &json!({"config": {"creditUsagePercent": null}}), "now").is_none());
+        assert!(normalize_grok_quota("rt", "", &json!({"status": "ok", "usedPercent": null}), "now").is_none());
         assert!(normalize_antigravity_quota("rt", "", &json!({"status": "SUCCESS"}), "now").is_none());
     }
 

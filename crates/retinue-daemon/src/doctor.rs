@@ -142,8 +142,8 @@ fn protocol_note(name: &str, protocol: Option<&serde_json::Map<String, Value>>) 
     })
 }
 
-/// A dotted version comparison, numeric per part, so `0.170.2` is newer than
-/// `0.165.0` and `0.9.9` is older than `0.165.0`.
+/// A dotted version comparison, numeric per part, so `0.181.0` is newer than
+/// `0.180.0` and `0.9.9` is older than `0.180.0`.
 fn version_is_newer(left: &str, right: &str) -> bool {
     fn parts(version: &str) -> Vec<u64> {
         version.split(|c: char| !c.is_ascii_digit()).filter(|part| !part.is_empty()).map(|part| part.parse().unwrap_or(0)).collect()
@@ -397,13 +397,13 @@ mod tests {
         let row = json!({
             "id": "rt_codex", "provider": "codex", "displayName": "Codex",
             "protocolFamily": "codex_app_server", "executablePath": exe,
-            "version": "0.170.2", "authState": "authenticated", "status": "online",
-            "protocol": {"pinned": "0.165.0", "installed": "0.170.2", "match": false}
+            "version": "0.181.0", "authState": "authenticated", "status": "online",
+            "protocol": {"pinned": "0.180.0", "installed": "0.181.0", "match": false}
         });
         let checks = runtime_checks(&[row]);
         let schema = checks.iter().find(|row| row["id"] == "runtime.rt_codex.protocolSchema").expect("a schema row");
         assert_eq!(schema["status"], "warn");
-        assert_eq!(schema["detail"], "Codex 0.170.2 is newer than the version Retinue was checked against (0.165.0).");
+        assert_eq!(schema["detail"], "Codex 0.181.0 is newer than the version Retinue was checked against (0.180.0).");
         // Not a refusal: no row fails, and the protocol check itself still passes.
         assert!(checks.iter().all(|row| row["status"] != "fail"), "{checks:?}");
         assert_eq!(checks.iter().find(|row| row["id"] == "runtime.rt_codex.protocol").unwrap()["status"], "ok");
@@ -413,18 +413,18 @@ mod tests {
         let matching = json!({
             "id": "rt_codex", "provider": "codex", "displayName": "Codex",
             "protocolFamily": "codex_app_server", "executablePath": std::env::current_exe().unwrap().to_string_lossy(),
-            "version": "0.165.0", "authState": "authenticated", "status": "online",
-            "protocol": {"pinned": "0.165.0", "installed": "0.165.0", "match": true}
+            "version": "0.180.0", "authState": "authenticated", "status": "online",
+            "protocol": {"pinned": "0.180.0", "installed": "0.180.0", "match": true}
         });
         assert!(runtime_checks(&[matching]).iter().all(|row| row["id"] != "runtime.rt_codex.protocolSchema"));
         // An older CLI says so without the "newer" wording, and a row with no
         // version to compare stays quiet.
-        let older = json!({"id":"x","provider":"codex","displayName":"Codex","protocolFamily":"codex_app_server","executablePath":"","version":"0.9.9","authState":"unknown","status":"offline","protocol":{"pinned":"0.165.0","installed":"0.9.9","match":false}});
+        let older = json!({"id":"x","provider":"codex","displayName":"Codex","protocolFamily":"codex_app_server","executablePath":"","version":"0.9.9","authState":"unknown","status":"offline","protocol":{"pinned":"0.180.0","installed":"0.9.9","match":false}});
         let older_checks = runtime_checks(&[older]);
-        assert_eq!(older_checks.iter().find(|row| row["id"] == "runtime.x.protocolSchema").unwrap()["detail"], "Codex 0.9.9 is not the version Retinue was checked against (0.165.0).");
-        assert!(version_is_newer("0.170.2", "0.165.0"));
-        assert!(!version_is_newer("0.9.9", "0.165.0"));
-        assert!(!version_is_newer("0.165.0", "0.165.0"));
+        assert_eq!(older_checks.iter().find(|row| row["id"] == "runtime.x.protocolSchema").unwrap()["detail"], "Codex 0.9.9 is not the version Retinue was checked against (0.180.0).");
+        assert!(version_is_newer("0.181.0", "0.180.0"));
+        assert!(!version_is_newer("0.9.9", "0.180.0"));
+        assert!(!version_is_newer("0.180.0", "0.180.0"));
     }
 
     #[test]

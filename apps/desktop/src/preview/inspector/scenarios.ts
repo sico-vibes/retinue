@@ -82,7 +82,7 @@ export const GROUPS: Group[] = [
     scene('overflow', 'Worst cases for layout', 'One unbroken word', 'A very long title, an unbroken word, wide code and a 14-column table. Nothing should push the window wider.'),
     scene('thinking', 'Thinking and plans', 'That is the plan'),
     scene('thinking-line', 'The thinking line, live', 'npm test -- export', 'Turned on with ?thinking (Settings › Messages); one quiet line above the work.', { url: '/?scene=thinking-line&thinking' }),
-    scene('thinking-line-done', 'The thinking line, settled', 'Thought for 12 s', 'One “Thought for N s” line above the summary once the turn ends; it opens to every thought.', { url: '/?scene=thinking-line-done&thinking' }),
+    scene('thinking-line-done', 'The thinking line, settled', 'Thought for 12 s', 'One “Thought for N s” line at the right of the reply’s action row once the turn ends; it opens to every thought.', { url: '/?scene=thinking-line-done&thinking' }),
     scene('step-lines', 'Step lines', 'Edited', 'Each step: a bold verb, the target in mono, an edit’s +/− size and its time. Open the summary.', { url: '/?scene=step-lines&activity' }),
     scene('step-lines-long', 'A long turn, five rows each', 'Twelve files edited'),
     scene('step-approval', 'An approval in its step', 'Waiting for you', 'The edit’s line and diff in place, Always allow, Deny / Allow.', { url: '/?scene=step-approval&activity' }),

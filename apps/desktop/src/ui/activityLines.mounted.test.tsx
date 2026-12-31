@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
 // The four conversation changes after chatcn (owner, 13 December 2026): step lines, the approval in its
 // step, and "Thought for N s".
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ActivitySummaryLine } from './ActivityDetails'
+import { ThoughtDisclosure } from './ThoughtDisclosure'
 import { ApprovalCard } from './ApprovalCard'
 import { groupConversationActivity, type ActivityGroup, type ConversationItem } from './conversation'
 import { editSize, formatStepTime, stepMillis, stepParts } from './stepLine'
@@ -84,21 +87,25 @@ describe('Thought for N s', () => {
     expect(thoughtLabel(null)).toBe('Thought')
   })
 
-  it('shows a settled turn’s thinking as one line that opens to every thought', () => {
-    const group = { ...(groupConversationActivity([step('a', 'Read', { path: 'a.ts' })])[0] as ActivityGroup), turnId: 't1' }
+  it('shows a settled turn’s thinking as one line in the reply footer that opens to every thought', () => {
     const thought = thoughtsByTurn({ messages } as never).get('t1')!
-    const node = mount(<ActivitySummaryLine group={group} thought={thought} />)
+    const node = mount(<ThoughtDisclosure thought={thought} />)
     const toggle = node.querySelector<HTMLButtonElement>('.activity-thought-toggle')!
     expect(toggle.textContent).toContain('Thought for 12 s')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(node.textContent).not.toContain('thought 2 times')
     act(() => toggle.click())
     expect([...node.querySelectorAll('.activity-thought-body p')].map((p) => p.textContent)).toEqual(['First idea.', 'Second idea. The fix is here.'])
+    // The footer row carries the thought to the right of the actions, not above the summary.
+    const css = readFileSync(resolve(process.cwd(), 'src/ui/experiments.css'), 'utf8')
+    expect(css).toMatch(/\.message-footer\s*\{[^}]*display:\s*flex/)
+    expect(css).toMatch(/\.message-footer > \.activity-thought\s*\{[^}]*margin:\s*0 0 0 auto/)
+    expect(css).toMatch(/\.message-action-shell\.user \.message-footer\s*\{[^}]*justify-content:\s*flex-end/)
   })
 
-  it('shows nothing when thinking is hidden', () => {
+  it('no longer puts the thought above the activity summary', () => {
     const group = groupConversationActivity([step('a', 'Read', { path: 'a.ts' })])[0] as ActivityGroup
-    const node = mount(<ActivitySummaryLine group={group} thought={null} />)
+    const node = mount(<ActivitySummaryLine group={group} />)
     expect(node.querySelector('.activity-thought')).toBeNull()
   })
 })

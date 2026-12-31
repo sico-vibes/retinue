@@ -107,6 +107,25 @@ pub fn acp_launch_args(provider: &str) -> &'static [&'static str] {
     }
 }
 
+/// A provider's own arguments with the ACP launch flags removed, keeping an
+/// npm shim's script: `grok agent stdio` becomes the bare `grok`. `--version`
+/// and `usage --json` must reach the bare CLI, because `grok agent stdio
+/// --version` is refused as an unknown argument.
+pub fn without_acp_launch_args(provider: &str, args: &[String]) -> Vec<String> {
+    let acp = acp_launch_args(provider);
+    let mut args = args.to_vec();
+    if !acp.is_empty()
+        && args.len() >= acp.len()
+        && args[args.len() - acp.len()..]
+            .iter()
+            .map(String::as_str)
+            .eq(acp.iter().copied())
+    {
+        args.truncate(args.len() - acp.len());
+    }
+    args
+}
+
 /// Every provider Retinue looks for on `PATH`, in display order.
 pub fn discovery_ids() -> [&'static str; 5] {
     ["claude", "codex", "opencode", ACP_PROVIDERS[0].provider, ACP_PROVIDERS[1].provider]
@@ -133,6 +152,13 @@ mod tests {
         assert_eq!(acp_launch_args("grok"), &["agent", "stdio"]);
         // OpenCode keeps the subcommand it has always used.
         assert_eq!(acp_launch_args("opencode"), &["acp"]);
+        // `--version` and `usage --json` ask the bare CLI, keeping an npm shim's script.
+        let grok = vec!["agent".to_string(), "stdio".to_string()];
+        assert!(without_acp_launch_args("grok", &grok).is_empty());
+        let shim = vec!["C:/npm/grok.js".to_string(), "agent".to_string(), "stdio".to_string()];
+        assert_eq!(without_acp_launch_args("grok", &shim), vec!["C:/npm/grok.js"]);
+        assert_eq!(without_acp_launch_args("antigravity", &["acp".to_string()]), Vec::<String>::new());
+        assert_eq!(without_acp_launch_args("grok", &["agent".to_string()]), vec!["agent"]);
         for row in ACP_PROVIDERS {
             assert!(!row.args.is_empty() && !row.probe_token.is_empty());
             assert!(row.sign_in_command.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '-'), "the sign-in command has no shell syntax");

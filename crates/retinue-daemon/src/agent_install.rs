@@ -2852,7 +2852,8 @@ pub(crate) fn last_line(text: &str) -> String {
 async fn installed_version_of(provider: &str) -> Option<String> {
     let row = row_for(provider)?;
     let found = retinue_runtime::resolve_command(row.command)?;
-    retinue_runtime::version_of(&found.executable, &found.args).await
+    let args = retinue_runtime::without_acp_launch_args(provider, &found.args);
+    retinue_runtime::version_of(&found.executable, &args).await
 }
 
 // ---------------------------------------------------------------------------

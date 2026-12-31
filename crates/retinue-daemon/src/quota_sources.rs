@@ -289,25 +289,32 @@ fn opencode_db_paths(environment: &[(String, String)]) -> Vec<PathBuf> {
     paths
 }
 
-fn key_from_credential_db(path: &Path) -> Option<String> {
-    let conn = Connection::open_with_flags(
+/// Every usable key in one OpenCode credential database, most specific first.
+/// OpenCode 1 stores the Go key under `opencode-go`; OpenCode 2 stores a
+/// Console credential under `opencode` that is the Zen/Go key. Rows saved
+/// before the selection flag (NULL `active`) count as active, as in T3 Code's
+/// reader. An OAuth access token is used only while it has not expired.
+fn keys_from_credential_db(path: &Path) -> Vec<String> {
+    let Ok(conn) = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .ok()?;
-    conn.pragma_update(None, "query_only", "ON").ok()?;
-    // OpenCode 1 stores the Go key under `opencode-go`; OpenCode 2 stores a
-    // single `opencode` Console credential that is the Zen/Go key. The Go
-    // credential wins when both exist.
+    ) else {
+        return Vec::new();
+    };
+    if conn.pragma_update(None, "query_only", "ON").is_err() {
+        return Vec::new();
+    }
+    let mut keys = Vec::new();
     for integration_id in OPENCODE_KEY_INTEGRATION_IDS {
         let mut raw: Option<String> = conn
             .query_row(
-                "SELECT value FROM credential WHERE integration_id=?1 AND active=1 ORDER BY time_created DESC LIMIT 1",
+                "SELECT value FROM credential WHERE integration_id=?1 AND (active=1 OR active IS NULL) ORDER BY active DESC, time_created DESC LIMIT 1",
                 [integration_id],
                 |row| row.get(0),
             )
             .optional()
-            .ok()?;
+            .ok()
+            .flatten();
         let parsed = raw
             .as_deref()
             .and_then(|value| serde_json::from_str::<OpenCodeKeyValue>(value).ok());
@@ -321,36 +328,45 @@ fn key_from_credential_db(path: &Path) -> Option<String> {
             parsed_opencode_key(value, &["key", "api"])
         });
         if let Some(key) = key {
-            return Some(key);
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
         }
     }
-    None
+    keys
 }
 
-fn resolve_opencode_saved_go_key(environment: &[(String, String)]) -> Option<String> {
-    let data_dir = opencode_data_dir(environment);
-    if let Some(data_dir) = &data_dir {
-        if let Some(key) = key_from_auth_file(&data_dir.join("auth.json")) {
-            return Some(key);
+/// The OpenCode Go API keys to try, in T3 Code's order: an explicit
+/// `OPENCODE_API_KEY`, then the credential database (OpenCode 2 imports
+/// `auth.json` once and keeps its newer sign-ins there), then `auth.json`
+/// (OpenCode 1). A stale `auth.json` key must not shadow a working database
+/// key, which is what left the owner signed in yet told "Sign in to see
+/// usage" (T3 Code `packages/provider-opencode/src/server/usageLimits.ts`).
+fn opencode_go_keys(environment: &[(String, String)]) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut push = |key: String| {
+        if !keys.contains(&key) {
+            keys.push(key);
         }
-    }
-    for path in opencode_db_paths(environment) {
-        if let Some(key) = key_from_credential_db(&path) {
-            return Some(key);
-        }
-    }
-    None
-}
-
-fn resolve_opencode_go_key(environment: &[(String, String)]) -> Option<String> {
+    };
     if let Some(key) = environment_value(environment, "OPENCODE_API_KEY")
         .map(str::trim)
         .filter(|key| !key.is_empty())
         .map(str::to_owned)
     {
-        return Some(key);
+        push(key);
     }
-    resolve_opencode_saved_go_key(environment)
+    for path in opencode_db_paths(environment) {
+        for key in keys_from_credential_db(&path) {
+            push(key);
+        }
+    }
+    if let Some(data_dir) = opencode_data_dir(environment) {
+        if let Some(key) = key_from_auth_file(&data_dir.join("auth.json")) {
+            push(key);
+        }
+    }
+    keys
 }
 
 fn client() -> Result<reqwest::Client, SourceFailure> {
@@ -466,44 +482,76 @@ pub async fn fetch_opencode_go_quota(
     environment: Vec<(String, String)>,
     fetched_at: String,
 ) -> Result<ProviderQuota, SourceFailure> {
+    let keys = opencode_go_keys(&environment);
+    if keys.is_empty() {
+        return Err(SourceFailure::NoCredentials);
+    }
     fetch_opencode_from(
         &runtime_id,
         &account_id,
         &fetched_at,
-        resolve_opencode_go_key(&environment).ok_or(SourceFailure::NoCredentials)?,
+        keys,
         OPENCODE_GO_USAGE_URL,
     )
     .await
 }
 
+/// Tries each stored key in order, moving on only when the service refuses a
+/// key (401 or 403), as T3 Code does: an old stored key may be stale while a
+/// newer sign-in works. The last refusal is reported when every key is refused.
 async fn fetch_opencode_from(
     runtime_id: &str,
     account_id: &str,
     fetched_at: &str,
-    key: String,
+    keys: Vec<String>,
     url: &str,
 ) -> Result<ProviderQuota, SourceFailure> {
     let client = client()?;
-    let mut key = key;
-    let request = usage_request(&client, url, &key, false);
-    let request = match request {
-        Ok(request) => request,
-        Err(failure) => {
-            key.zeroize();
-            return Err(failure);
+    let mut keys = keys;
+    while !keys.is_empty() {
+        let mut key = keys.remove(0);
+        let result = match usage_request(&client, url, &key, false) {
+            Ok(request) => match client.execute(request).await {
+                Ok(response) => {
+                    key.zeroize();
+                    let status = response.status();
+                    match response.bytes().await {
+                        Ok(body) => decode_usage_response(status, &body, false),
+                        Err(_) => Err(SourceFailure::Unavailable),
+                    }
+                }
+                Err(_) => {
+                    key.zeroize();
+                    Err(SourceFailure::Unavailable)
+                }
+            },
+            Err(failure) => {
+                key.zeroize();
+                Err(failure)
+            }
+        };
+        match result {
+            Ok(decoded) => {
+                for mut rest in keys {
+                    rest.zeroize();
+                }
+                return normalize_opencode_go_quota(runtime_id, account_id, &decoded, fetched_at)
+                    .ok_or(SourceFailure::Protocol);
+            }
+            Err(SourceFailure::Unauthorized | SourceFailure::NoSubscription)
+                if !keys.is_empty() =>
+            {
+                continue;
+            }
+            Err(failure) => {
+                for mut rest in keys {
+                    rest.zeroize();
+                }
+                return Err(failure);
+            }
         }
-    };
-    let response = client.execute(request).await;
-    key.zeroize();
-    let response = response.map_err(|_| SourceFailure::Unavailable)?;
-    let status = response.status();
-    let body = response
-        .bytes()
-        .await
-        .map_err(|_| SourceFailure::Unavailable)?;
-    let decoded = decode_usage_response(status, &body, false)?;
-    normalize_opencode_go_quota(runtime_id, account_id, &decoded, fetched_at)
-        .ok_or(SourceFailure::Protocol)
+    }
+    Err(SourceFailure::NoCredentials)
 }
 
 /// The bare CLI's `usage --json`. The runtime row may carry an npm shim's
@@ -511,17 +559,7 @@ async fn fetch_opencode_from(
 /// `usage --json` is appended, so `node .../agy.js usage --json` runs, not
 /// `agy acp usage --json`.
 pub(crate) fn usage_command(provider: &str, executable: &Path, launch_args: &[String]) -> tokio::process::Command {
-    let mut args = launch_args.to_vec();
-    let acp = retinue_runtime::acp_launch_args(provider);
-    if !acp.is_empty()
-        && args.len() >= acp.len()
-        && args[args.len() - acp.len()..]
-            .iter()
-            .map(String::as_str)
-            .eq(acp.iter().copied())
-    {
-        args.truncate(args.len() - acp.len());
-    }
+    let mut args = retinue_runtime::without_acp_launch_args(provider, launch_args);
     args.push("usage".into());
     args.push("--json".into());
     let mut command = tokio::process::Command::new(executable);
@@ -826,17 +864,14 @@ mod tests {
         .unwrap();
         assert_eq!(key_from_auth_file(&malformed_auth), None);
         let auth_env = vec![("USERPROFILE".into(), dir.to_string_lossy().to_string())];
-        assert_eq!(
-            resolve_opencode_go_key(&auth_env).as_deref(),
-            Some("go-key")
-        );
+        assert_eq!(opencode_go_keys(&auth_env), vec!["go-key"]);
         let env_preferred = vec![
             ("USERPROFILE".into(), dir.to_string_lossy().to_string()),
             ("OPENCODE_API_KEY".into(), "environment-key".into()),
         ];
         assert_eq!(
-            resolve_opencode_go_key(&env_preferred).as_deref(),
-            Some("environment-key")
+            opencode_go_keys(&env_preferred),
+            vec!["environment-key", "go-key"]
         );
         assert_eq!(
             opencode_data_dir(&[("USERPROFILE".into(), "C:/Users/u".into())]),
@@ -857,12 +892,9 @@ mod tests {
             )
             .unwrap();
         }
-        assert_eq!(key_from_credential_db(&db).as_deref(), Some("db-go-key"));
+        assert_eq!(keys_from_credential_db(&db), vec!["db-go-key"]);
         let db_env = vec![("OPENCODE_DB".into(), db.to_string_lossy().to_string())];
-        assert_eq!(
-            resolve_opencode_go_key(&db_env).as_deref(),
-            Some("db-go-key")
-        );
+        assert_eq!(opencode_go_keys(&db_env), vec!["db-go-key"]);
         let conn = Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         assert_eq!(
             conn.query_row("SELECT count(*) FROM credential", [], |row| row
@@ -872,11 +904,8 @@ mod tests {
         );
         assert!(conn.execute("UPDATE credential SET active=0", []).is_err());
         let env_fallback = vec![("OPENCODE_API_KEY".into(), "env-key".into())];
-        assert_eq!(
-            resolve_opencode_go_key(&env_fallback).as_deref(),
-            Some("env-key")
-        );
-        assert_eq!(resolve_opencode_go_key(&[]), None);
+        assert_eq!(opencode_go_keys(&env_fallback), vec!["env-key"]);
+        assert!(opencode_go_keys(&[]).is_empty());
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -895,13 +924,13 @@ mod tests {
         let past = now_ms() - 3_600_000.0;
         // The OpenCode 2 Console sign-in is OAuth: the access token is used, the refresh token never read.
         write(&format!(r#"{{"type":"oauth","methodID":"console","refresh":"refresh-token","access":"access-token","expires":{future},"metadata":{{"server":"https://example.test"}}}}"#));
-        assert_eq!(key_from_credential_db(&db).as_deref(), Some("access-token"));
+        assert_eq!(keys_from_credential_db(&db), vec!["access-token"]);
         // An expired token is not a credential; Retinue does not refresh it.
         write(&format!(r#"{{"type":"oauth","methodID":"console","refresh":"refresh-token","access":"access-token","expires":{past}}}"#));
-        assert_eq!(key_from_credential_db(&db), None);
+        assert!(keys_from_credential_db(&db).is_empty());
         // An OAuth row with no access token is nothing.
         write(r#"{"type":"oauth","refresh":"refresh-token"}"#);
-        assert_eq!(key_from_credential_db(&db), None);
+        assert!(keys_from_credential_db(&db).is_empty());
     }
 
     #[test]
@@ -919,19 +948,16 @@ mod tests {
             .unwrap();
         }
         // OpenCode 2 stores no `opencode-go` row: the Console key is the Go key.
-        assert_eq!(key_from_credential_db(&db).as_deref(), Some("console-key"));
+        assert_eq!(keys_from_credential_db(&db), vec!["console-key"]);
         let environment = vec![("OPENCODE_DB".into(), db.to_string_lossy().to_string())];
-        assert_eq!(
-            resolve_opencode_go_key(&environment).as_deref(),
-            Some("console-key")
-        );
+        assert_eq!(opencode_go_keys(&environment), vec!["console-key"]);
 
         // An inactive Console credential is not a credential.
         {
             let conn = Connection::open(&db).unwrap();
             conn.execute("UPDATE credential SET active=0 WHERE integration_id='opencode'", []).unwrap();
         }
-        assert_eq!(key_from_credential_db(&db), None);
+        assert!(keys_from_credential_db(&db).is_empty());
         {
             let conn = Connection::open(&db).unwrap();
             conn.execute("UPDATE credential SET active=1 WHERE integration_id='opencode'", []).unwrap();
@@ -942,9 +968,11 @@ mod tests {
             .unwrap();
         }
         // With both rows, the Go credential is preferred.
-        assert_eq!(key_from_credential_db(&db).as_deref(), Some("go-key"));
+        assert_eq!(keys_from_credential_db(&db), vec!["go-key", "console-key"]);
 
-        // auth.json still wins for OpenCode 1 when both sources exist.
+        // OpenCode 2 imports auth.json once and keeps newer sign-ins in the
+        // database, so database keys are tried before auth.json; the auth.json
+        // key stays as a fallback for OpenCode 1 and for a stale first key.
         let data_dir = dir.join(".local").join("share").join("opencode");
         fs::create_dir_all(&data_dir).unwrap();
         fs::write(
@@ -957,8 +985,8 @@ mod tests {
             ("OPENCODE_DB".into(), db.to_string_lossy().to_string()),
         ];
         assert_eq!(
-            resolve_opencode_go_key(&both_sources).as_deref(),
-            Some("auth-file-key")
+            opencode_go_keys(&both_sources),
+            vec!["go-key", "console-key", "auth-file-key"]
         );
 
         // A Console row of a non-API type is not a usable key.
@@ -972,7 +1000,7 @@ mod tests {
             )
             .unwrap();
         }
-        assert_eq!(key_from_credential_db(&oauth_db), None);
+        assert!(keys_from_credential_db(&oauth_db).is_empty());
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -1126,9 +1154,76 @@ mod tests {
             socket.write_all(response.as_bytes()).await.unwrap();
         });
         let go_url = format!("http://{go_address}/zen/go/v1/usage");
-        let go = fetch_opencode_from("rt", "acct", "now", go_secret.into(), &go_url).await.unwrap();
+        let go = fetch_opencode_from("rt", "acct", "now", vec![go_secret.into()], &go_url).await.unwrap();
         go_server.await.unwrap();
         assert_eq!(go.windows[0].used_percent, 21);
         assert!(!format!("{go:?}").contains(go_secret));
+    }
+
+    #[tokio::test]
+    async fn opencode_tries_each_stored_key_when_the_first_is_refused() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut seen = Vec::new();
+            for (index, status) in ["401 Unauthorized", "200 OK"].into_iter().enumerate() {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buffer = vec![0u8; 8192];
+                let read = socket.read(&mut buffer).await.unwrap();
+                seen.push(String::from_utf8_lossy(&buffer[..read]).to_lowercase());
+                let body = if index == 0 {
+                    r#"{"error":"refused"}"#
+                } else {
+                    r#"{"usage":{"rolling":{"status":"ok","percent":21}}}"#
+                };
+                let response = format!("HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+            seen
+        });
+        let url = format!("http://{address}/zen/go/v1/usage");
+        let quota = fetch_opencode_from(
+            "rt",
+            "acct",
+            "now",
+            vec!["stale-auth-key".into(), "working-db-key".into()],
+            &url,
+        )
+        .await
+        .unwrap();
+        let seen = server.await.unwrap();
+        assert_eq!(quota.windows[0].used_percent, 21);
+        assert!(seen[0].contains("bearer stale-auth-key"));
+        assert!(seen[1].contains("bearer working-db-key"));
+        assert!(!format!("{quota:?}").contains("working-db-key"));
+    }
+
+    #[tokio::test]
+    async fn opencode_reports_the_last_refusal_when_every_key_is_refused() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for status in ["401 Unauthorized", "403 Forbidden"] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buffer = vec![0u8; 8192];
+                let _ = socket.read(&mut buffer).await.unwrap();
+                let body = r#"{"error":"refused"}"#;
+                let response = format!("HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let url = format!("http://{address}/zen/go/v1/usage");
+        let result = fetch_opencode_from(
+            "rt",
+            "acct",
+            "now",
+            vec!["first-key".into(), "second-key".into()],
+            &url,
+        )
+        .await;
+        server.await.unwrap();
+        assert_eq!(result, Err(SourceFailure::NoSubscription));
     }
 }

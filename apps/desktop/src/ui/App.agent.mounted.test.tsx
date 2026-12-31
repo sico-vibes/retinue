@@ -2126,6 +2126,34 @@ describe('opt-in conversation experiments', () => {
     const view = startApp(); await view.settle()
     expect(view.host.querySelector('[aria-label="Retry this turn"]')).toBeNull()
   })
+  it('puts a settled thought in the reply footer on the right, not above the activity summary', async () => {
+    const sessionWithThought = session({
+      id: 'session-claude', runtimeId: 'runtime-claude', agentId: 'agent-claude', title: 'Thinking review',
+      messages: [
+        { id: 'u1', role: 'user', content: 'Why?', sequence: 1, turnId: 't1', createdAt: '2026-10-02T11:59:00.000Z' },
+        { id: 'r1', role: 'thinking', content: 'First thought.', sequence: 2, turnId: 't1', createdAt: '2026-10-02T11:59:10.000Z', updatedAt: '2026-10-02T11:59:22.000Z' },
+        { id: 'a1', role: 'assistant', content: 'Because.', sequence: 3, turnId: 't1', createdAt: '2026-10-02T11:59:23.000Z' },
+      ],
+      turns: [{ id: 't1', state: 'completed' }],
+    })
+    configure(snapshot({ sessions: [sessionWithThought] }))
+    const original = h.rpc.getMockImplementation()!
+    h.rpc.mockImplementation(async (method: string, params: Record<string, unknown> = {}) => {
+      if (method === 'settings.get') return { settings: { 'chat.showThinking': true, 'experimental.messageActions': true } }
+      if (method === 'session.get') return sessionWithThought
+      return original(method, params)
+    })
+    const view = startApp(); await view.settle()
+    expect(view.host.querySelector('.activity-summary .activity-thought')).toBeNull()
+    const footers = [...view.host.querySelectorAll<HTMLElement>('.message-action-shell:not(.user) .message-footer')]
+    expect(footers.length).toBeGreaterThan(0)
+    const footer = footers[footers.length - 1]!
+    expect(footer.querySelector('.message-actions')).not.toBeNull()
+    const thought = footer.querySelector('.activity-thought')
+    expect(thought?.textContent).toContain('Thought for 12 s')
+    expect(footer.lastElementChild).toBe(thought)
+    expect(view.host.querySelector('.message-action-shell.user .activity-thought')).toBeNull()
+  })
   it('stages a quoted user message and sends its scoped reference with the new prompt', async () => {
     const previousMessages = experimentalSession.messages
     experimentalSession.messages = [...(previousMessages ?? [])]

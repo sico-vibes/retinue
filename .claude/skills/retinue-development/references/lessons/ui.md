@@ -4,6 +4,12 @@ Components, CSS, looks, the composer, the companion, the browser preview and wha
 
 Newest first. One entry per lesson: date, area, symptom, root cause with evidence, fix, how to avoid it. Before adding, search this folder (`grep -rn <word> references/lessons/`); if an entry covers the topic, update it. Remove entries that stop being true (the history stays in `docs/history/`).
 
+## 2026-12-31 · UI · the settled "Thought for N s" line sat above the activity summary; the owner wanted it in the reply footer on the right
+
+- **Owner wording:** "I want the thought instead of it showing above the commands and tools and so on, to be on the same line as reaction and the time of the reply but on the right side."
+- **Fix:** `ThoughtDisclosure` moved out of `ActivitySummaryLine` (`ActivityDetails.tsx`) into `ui/ThoughtDisclosure.tsx`. `App.tsx` renders it inside `.message-footer` next to `<MessageActions>` on the last ordinary assistant reply of its turn (`lastReplyByTurn` map), never on `ActivitySummaryLine`. `.message-footer` is a flex row; `.message-footer > .activity-thought { margin: 0 0 0 auto }` pushes the thought right while the actions and time stay left, still fading in on `.message-action-shell:hover`/`:focus-within`. The thought stays visible without hovering because it is a sibling of `.message-actions`, not inside its `opacity: 0` toolbar. When `experimental.messageActions` is off, `.message-footer.thought-only` still renders the thought row.
+- **Avoid:** do not put always-visible content inside `.message-actions` (it is hover-opacity); `MessageActions` stays a pure toolbar. Pinned by `activityLines.mounted.test.tsx` (thought opens, CSS alignment) and `App.agent.mounted.test.tsx` ("puts a settled thought in the reply footer on the right").
+
 ## 2026-12-30 · CSS · one-line notices were built for a wide chat, and a document beside it leaves about 280px
 
 - **Symptom:** with a document open, the usage-limit line cut off its last button and a failure line gave its reason 54px.

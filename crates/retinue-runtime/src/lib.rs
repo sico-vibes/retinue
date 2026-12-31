@@ -3,10 +3,10 @@ use retinue_process::{prepare_command, ProcessTree};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 pub mod providers;
-pub use providers::{acp_launch_args, acp_provider, discovery_ids, install_hint, is_acp_provider, is_main_provider, optional_providers, sign_in_command, AcpProvider, ACP_PROVIDERS, MAIN_PROVIDERS};
+pub use providers::{acp_launch_args, acp_provider, discovery_ids, install_hint, is_acp_provider, is_main_provider, optional_providers, sign_in_command, without_acp_launch_args, AcpProvider, ACP_PROVIDERS, MAIN_PROVIDERS};
 // 21 November 2026: the version and protocol answers, remembered per binary.
 mod probe_cache;
-pub use probe_cache::{ProbeCache, ProbeEntry, SpawnCounter};
+pub use probe_cache::{FileStamp, ProbeCache, ProbeEntry, SpawnCounter};
 // 28 November 2026 (Linux port): the login shell's PATH, merged once at start.
 pub mod shell;
 pub use shell::hydrate_login_shell_path;
@@ -456,9 +456,9 @@ pub async fn discover_except_managed(disabled: &[String], sources: &ManagedSourc
             Some(entry) if resolved.is_none() || prefer.iter().any(|chosen| chosen == id) => (Some(entry.command), Some(entry.root)),
             _ => (resolved, None),
         };
-        if let Some(resolved) = resolved.as_ref() { candidate.insert(resolved.executable.to_string_lossy().to_lowercase()); }
+        if let Some(resolved) = resolved.as_ref() { candidate.insert(probe_cache::cache_key(&resolved.executable, &resolved.args)); }
         // A turned-off provider is never asked, so it is never a cache hit either.
-        let hit = if off || force { None } else { resolved.as_ref().and_then(|resolved| cache.lookup(&resolved.executable)).cloned() };
+        let hit = if off || force { None } else { resolved.as_ref().and_then(|resolved| cache.lookup(&resolved.executable, &resolved.args)).cloned() };
         if !off {
             if hit.is_some() { cached += 1 } else { probed += 1 }
         }
@@ -502,8 +502,9 @@ async fn collect_discovery(a: impl std::future::Future<Output = Option<Discovere
 
 fn safe_version(output: &str) -> Option<String> {
     // CLI version labels only; an unexpected response is never forwarded.
+    // Grok Build prints `grok 2.0.31 (6601fc1d2a9d, public 1.0.122) [unified]`.
     let line = output.lines().next()?.trim();
-    if line.len() > 100 || !line.chars().all(|c| c.is_ascii_alphanumeric() || " .()-_+".contains(c)) { return None; }
+    if line.len() > 100 || !line.chars().all(|c| c.is_ascii_alphanumeric() || " .(),-_+[]".contains(c)) { return None; }
     // OpenCode 2 prints `opencode v2.0.28`; the `v` is a label, not part of the number.
     let version = line.split_whitespace().map(|part| part.strip_prefix('v').unwrap_or(part)).find(|part| part.chars().next().is_some_and(|c| c.is_ascii_digit()) && part.contains('.'))?;
     if !version.chars().all(|c| c.is_ascii_digit() || c == '.') { return None; }
@@ -551,12 +552,18 @@ async fn discover_one_with(
         version: None, auth_state: AuthState::Unknown, gateway_auth_states: BTreeMap::new(), account: None,
         status: "error".into(), capabilities: BTreeMap::new(), probe_error: None, probe_step: None, probe_cached_age_ms: None,
     };
-    let identity = probe_cache::file_identity(&resolved.executable);
-    // A cached entry is only used when its path, size and modification time all
-    // match, and its protocol check passed. `force` never reaches here: the scan
-    // simply passes no entry.
-    let hit = cached.filter(|entry| identity == Some((entry.size, entry.modified_ms)) && entry.protocol_ok);
+    let stamps = probe_cache::command_stamps(&resolved.executable, &resolved.args);
+    // A cached entry is only used when its command (executable, args, script
+    // and package manifest) is unchanged and its protocol check passed. `force`
+    // never reaches here: the scan simply passes no entry.
+    let hit = cached.filter(|entry| stamps.as_ref().is_some_and(|stamps| &entry.stamps == stamps) && entry.protocol_ok);
     let mut fresh: Option<ProbeEntry> = None;
+    // Table providers carry their ACP launch flags (`grok agent stdio`) in
+    // `resolved.args`; `--version` belongs to the bare CLI (`grok --version`),
+    // because `grok agent stdio --version` is refused (owner report, 31 December 2026).
+    let mut bare_args = without_acp_launch_args(id, &resolved.args);
+    bare_args.push("--version".into());
+    let version_args = bare_args.iter().map(String::as_str).collect::<Vec<_>>();
     if let Some(entry) = hit {
         runtime.probe_cached_age_ms = Some(entry.age_ms(probe_cache::now_ms()));
         // The protocol is proven; the version answer is the only one that may be
@@ -564,8 +571,6 @@ async fn discover_one_with(
         runtime.version = match entry.version.clone() {
             Some(version) => Some(version),
             None => {
-                let mut version_args = resolved.args.iter().map(String::as_str).collect::<Vec<_>>();
-                version_args.push("--version");
                 match bounded_output(&resolved.executable, &version_args, spawns).await {
                     Ok(output) => safe_version(&output),
                     Err(error) => { runtime.probe_step = Some("Version check".into()); runtime.probe_error = Some(error.into()); None }
@@ -575,15 +580,13 @@ async fn discover_one_with(
         runtime.status = "online".into();
         // Filling in a version that failed then must not move the protocol
         // check's own age, so the entry keeps its `checked_at`.
-        if let Some(identity) = identity {
+        if let Some(stamps) = stamps.clone() {
             let filled = runtime.version.is_some();
             if filled {
-                fresh = Some(ProbeEntry { path: resolved.executable.to_string_lossy().into_owned(), size: identity.0, modified_ms: identity.1, version: runtime.version.clone(), protocol_ok: true, checked_at_ms: entry.checked_at_ms });
+                fresh = Some(ProbeEntry { path: resolved.executable.to_string_lossy().into_owned(), args: resolved.args.clone(), stamps, version: runtime.version.clone(), protocol_ok: true, checked_at_ms: entry.checked_at_ms });
             }
         }
     } else {
-        let mut version_args = resolved.args.iter().map(String::as_str).collect::<Vec<_>>();
-        version_args.push("--version");
         match bounded_output(&resolved.executable, &version_args, spawns).await {
             Ok(output) => runtime.version = safe_version(&output),
             Err(error) => { runtime.probe_step = Some("Version check".into()); runtime.probe_error = Some(error.into()); }
@@ -609,9 +612,9 @@ async fn discover_one_with(
         // A passed protocol check is the answer worth keeping. The `--version`
         // probe is bounded by the same 6 s budget and its answer is a label, so
         // it shares the entry and its time.
-        if let Some(identity) = identity {
+        if let Some(stamps) = stamps {
             fresh = Some(ProbeEntry {
-                path: resolved.executable.to_string_lossy().into_owned(), size: identity.0, modified_ms: identity.1,
+                path: resolved.executable.to_string_lossy().into_owned(), args: resolved.args.clone(), stamps,
                 version: runtime.version.clone(), protocol_ok: true, checked_at_ms: probe_cache::now_ms(),
             });
         }
@@ -1296,6 +1299,8 @@ mod tests {
         assert_eq!(safe_version("codex-cli 0.161.0"), Some("0.161.0".into()));
         assert_eq!(safe_version("2.1.296 (Claude Code)"), Some("2.1.296".into()));
         assert_eq!(safe_version("opencode v2.0.28"), Some("2.0.28".into()));
+        // Grok Build 2.0.31's own line, which the old allowlist rejected.
+        assert_eq!(safe_version("grok 2.0.31 (6601fc1d2a9d, public 1.0.122) [unified]"), Some("2.0.31".into()));
         assert_eq!(safe_version("unexpected private diagnostic"), None);
         assert_eq!(safe_version("0.161.0\nprivate diagnostic"), Some("0.161.0".into()));
     }
