@@ -154,7 +154,7 @@ export const demoEntries: readonly DemoEntry[] = [
   demo('orchestration-retinue-tools', 'Conversation', 'Retinue’s own tools read as sentences with the Retinue mark', '/?no-intro&clean&scene=orchestration&activity'),
   demo('orchestration-lineage', 'Conversation', 'A child conversation names its parent under the header', '/?no-intro&clean&scene=orchestration&mode=professional&favicon', [click('Open')]),
   demo('thinking-line-live', 'Conversation', 'The thinking line while a reply is being written (Settings › Messages)', '/?no-intro&clean&scene=thinking-line&thinking'),
-  demo('thinking-line-settled', 'Conversation', 'A finished turn’s thinking as one line, “Thought for 12 s”, opened to every thought', '/?no-intro&clean&scene=thinking-line-done&thinking', [tap('.activity-thought-toggle')]),
+  demo('thinking-line-settled', 'Conversation', 'A finished turn’s thinking, “Thought for 12 s”, at the right of the reply’s action row, opened to every thought', '/?no-intro&clean&scene=thinking-line-done&thinking', [tap('.activity-thought-toggle')]),
   demo('step-lines', 'Conversation', 'Step lines: a bold verb, the target in mono, an edit’s +/− size and each step’s time', '/?no-intro&clean&scene=step-lines&activity', [tap('.activity-summary-toggle')]),
   demo('step-lines-long', 'Conversation', 'A long turn: each kind of step shows five rows and scrolls the rest', '/?no-intro&clean&scene=step-lines-long&activity', [tap('.activity-summary-toggle')]),
   demo('desk', 'Main shell', 'Desk layout: one column of people and conversations, reading-first messages', '/?no-intro&clean&idle&layout=desk&session=session-codex&agent=agent-codex'),

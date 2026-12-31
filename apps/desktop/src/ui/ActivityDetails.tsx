@@ -2,9 +2,8 @@
 // reply that opens into each step, and each step opens into its details
 // (command and output, tool input and result, search query, file and diff).
 // Shown only when Settings → Chat → "Agent activity" is on.
-import { lastSentence, thoughtLabel, type TurnThought } from './thinking'
 import { Children, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Brain, ChevronDown, ChevronRight, FileText, Globe, Image as ImageIcon, ShieldAlert, Terminal, Wrench, Bot, FilePen, SquareTerminal } from 'lucide-react'
+import { ChevronDown, ChevronRight, FileText, Globe, Image as ImageIcon, ShieldAlert, Terminal, Wrench, Bot, FilePen, SquareTerminal } from 'lucide-react'
 import type { JsonRecord } from '../types'
 import { activityCategory, activityClauses, activityInput, activitySummary, activityToolName, subagentOutput, type ActivityGroup, type ConversationItem } from './conversation'
 import { omittedToolDetail } from './sessionPaging'
@@ -273,32 +272,15 @@ function Step({ item, onDiff }: { item: ConversationItem; onDiff?: (path: string
 
 const CLAUSE_ICON: Record<string, typeof Wrench | undefined> = { subagents: Bot, commands: SquareTerminal, tools: Wrench, searches: Globe, files: FilePen }
 
-/** A settled turn's thinking as one line that opens to every thought, still behind Show thinking. */
-function ThoughtDisclosure({ thought }: { thought: TurnThought }) {
-  const [open, setOpen] = useState(false)
-  const label = thoughtLabel(thought.seconds)
-  return <div className={`activity-thought${open ? ' open' : ''}`}>
-    <button type="button" className="activity-thought-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)} title={open ? undefined : lastSentence(thought.text) ?? undefined}>
-      <Brain size={12} aria-hidden="true" />
-      <span>{label}</span>
-      {thought.count > 1 && <span className="activity-thought-count">· {thought.count} thoughts</span>}
-      {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
-    </button>
-    {open && <div className="activity-thought-body">{thought.texts.map((entry, index) => <p key={index}>{entry.length > 4000 ? `${entry.slice(0, 3999)}…` : entry}</p>)}</div>}
-  </div>
-}
-
 /** "Ran 3 commands · used 2 tools", collapsed, under the reply it belongs to. */
-export function ActivitySummaryLine({ group, onDiff, thought, live }: { group: ActivityGroup; onDiff?: (path: string, content: string) => void; /** The newest thought of this turn, when the owner shows thinking. */ thought?: TurnThought | null; /** The turn is running and this is its newest group: the line is also the working line (owner, 3 December 2026), so the conversation shows one row, not two. */ live?: { label: string; kind: DoingKind | null; since: string | null; activity?: TurnActivity | null; /** The turn's task list: this line names its step and opens to it. */ plan?: LivePlan | null } | null }) {
+export function ActivitySummaryLine({ group, onDiff, live }: { group: ActivityGroup; onDiff?: (path: string, content: string) => void; /** The turn is running and this is its newest group: the line is also the working line (owner, 3 December 2026), so the conversation shows one row, not two. */ live?: { label: string; kind: DoingKind | null; since: string | null; activity?: TurnActivity | null; /** The turn's task list: this line names its step and opens to it. */ plan?: LivePlan | null } | null }) {
   const [ownOpen, setOwnOpen] = useState(false)
   const plan = live?.plan ?? null
   const open = plan ? plan.open : ownOpen
-  // A settled turn's thinking is its own line, "Thought for N s", not a clause (owner, 13 December 2026, after chatcn).
   const summary = group.runningTitle ? `Working · ${activitySummary(group)}` : activitySummary(group)
   // Owner, 14 November 2026: while a bot is making an image, the chat shows a placeholder where it will appear.
   const making = group.items.filter((entry) => isMakingImage(entry))
   const line = <section className={`activity-summary${group.failed ? ' has-failed' : ''}${open ? ' open' : ''}`}>
-    {thought && !group.runningTitle && <ThoughtDisclosure thought={thought} />}
     <button type="button" className="activity-summary-toggle" aria-expanded={open} title={live ? summary : undefined} onClick={plan ? plan.onToggle : () => setOwnOpen((value) => !value)}>
       {/* While it is the working line it says one thing; what was done so far is one press away, and is counted once the turn ends. */}
       {live ? <WorkingMark label={live.label} kind={live.kind} since={live.since} activity={live.activity ?? null} turnId={group.turnId} step={liveStepFor(plan)} /> : <span className="activity-summary-clauses" title={summary}>

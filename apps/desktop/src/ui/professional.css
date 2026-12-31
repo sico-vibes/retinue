@@ -289,7 +289,7 @@ body:has(.pro-resize.dragging) { cursor: col-resize; user-select: none; }
 /* Professional polish (owner, 28 November 2026, installed app since the same day; workMode.ts `previewPolish`). */
 /* 1. Message actions and time start at the reply's left edge: the avatar they made room for is hidden in this mode.
       -5px lines the first icon's glyph up with the text (the 24px button centres a 14px icon). */
-:root[data-preview-polish][data-mode="professional"] .message-action-shell:not(.user) > .message-actions { margin-left: -5px; }
+:root[data-preview-polish][data-mode="professional"] .message-action-shell:not(.user) > .message-footer > .message-actions { margin-left: -5px; }
 /* 2. Each chat row: a status ribbon as tall as both lines, then the logo beside the title, and the project under the logo.
       The owner asked for this ribbon by name; it is the one exception to "no coloured side stripes" (design-language.md). */
 :root[data-preview-polish] .pro-row { padding-left: 6px; grid-template-columns: 3px minmax(0, 1fr); column-gap: 9px; }

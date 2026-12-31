@@ -376,7 +376,7 @@ const SCENES: Record<string, () => Scene> = {
     tool('th1', 'read', 'Read src/export.ts', 'completed', { path: 'src/export.ts' }),
     tool('th2', 'commandExecution', 'npm test -- export', 'running', { command: 'npm test -- export' }),
   ] }),
-  // The same turn once it has finished: the thinking becomes one "Thought for 12 s" line that opens to the thoughts (13 December 2026).
+  // The same turn once it has finished: the thinking becomes one "Thought for 12 s" line at the right of the reply's footer that opens to the thoughts (13 December 2026; footer 31 December 2026).
   'thinking-line-done': () => ({ title: 'Thinking, settled', state: 'idle', messages: [
     user('Why does the export button do nothing on Safari?'),
     say('thinking', 'The click handler is attached in a useEffect. Safari blocks downloads that do not come from a user gesture.', { createdAt: STEP_AT(0), updatedAt: STEP_AT(5_000) }),

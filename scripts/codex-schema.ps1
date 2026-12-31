@@ -6,7 +6,7 @@
 # The adapter speaks the app-server protocol and asks for experimental fields
 # (`capabilities.experimentalApi: true` when it initialises), so the pin is
 # generated with `--experimental`: that is the protocol the adapter actually
-# talks. `codex-cli 0.165.0` is what this pin was made with.
+# talks. `codex-cli 0.180.0` is what this pin was made with.
 #
 # Four generated files carry the method names: `ClientRequest` and
 # `ClientNotification` are what Retinue sends, `ServerRequest` and
@@ -45,7 +45,7 @@ function Resolve-Codex {
     $found = Get-Command codex -All -ErrorAction SilentlyContinue |
         Where-Object { $_.CommandType -eq 'ExternalScript' -or $_.CommandType -eq 'Application' } |
         Select-Object -First 1
-    if (-not $found) { throw 'codex was not found on PATH. Install codex-cli 0.165.0.' }
+    if (-not $found) { throw 'codex was not found on PATH. Install codex-cli 0.180.0.' }
     $path = $found.Source
     # Prefer the npm package's own script: it runs in this process with an
     # argument list, so nothing goes through a command shell. A .cmd shim would.

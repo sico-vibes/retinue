@@ -247,11 +247,12 @@ mod tests {
     fn the_pinned_documents_parse_and_list_methods() {
         let schema = PinnedSchema::pinned();
         assert!(schema.send.len() > 100, "{}", schema.send.len());
-        assert!(schema.receive.len() > 10);
+        // Ten server requests in 0.180.0 (currentTime/read left the union).
+        assert!(schema.receive.len() >= 10, "{}", schema.receive.len());
         assert!(schema.handle.len() > 30, "{}", schema.handle.len());
         assert!(schema.has(Direction::Send, "turn/start"));
         assert!(schema.has(Direction::SendNotification, "initialized"));
-        assert_eq!(pinned_version(), "0.165.0");
+        assert_eq!(pinned_version(), "0.180.0");
     }
 
     #[test]
@@ -264,12 +265,12 @@ mod tests {
 
     #[test]
     fn protocol_compatibility_reports_a_match_and_a_mismatch() {
-        let same = protocol_compatibility(Some("0.165.0"));
+        let same = protocol_compatibility(Some("0.180.0"));
         assert_eq!(same["match"], true);
-        assert_eq!(same["installed"], "0.165.0");
-        let newer = protocol_compatibility(Some("0.170.2"));
+        assert_eq!(same["installed"], "0.180.0");
+        let newer = protocol_compatibility(Some("0.181.0"));
         assert_eq!(newer["match"], false);
-        assert_eq!(newer["installed"], "0.170.2");
+        assert_eq!(newer["installed"], "0.181.0");
         let unknown = protocol_compatibility(None);
         assert_eq!(unknown["match"], false);
         assert!(unknown["installed"].is_null());

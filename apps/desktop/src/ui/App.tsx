@@ -53,6 +53,7 @@ import { flushSync } from 'react-dom'
 import { LOAD_EARLIER_WITHIN, TRANSCRIPT_PAGE, onTranscriptShowAll, transcriptElement, transcriptOldestMessageId, transcriptWindowStart } from './transcriptWindow'
 import { SESSION_PAGE_LIMIT, holdsMoreThan, keepLoadedTranscripts, mergeSessionMessages, mergeSessionPage, mergeSessionRows, releaseOldTranscripts } from './sessionPaging'
 import { ActivitySummaryLine, ImageMakingCards, activityTitle, detailOf, isMakingImage } from './ActivityDetails'
+import { ThoughtDisclosure } from './ThoughtDisclosure'
 import { eventSessionId, noteSessionActivity } from './sessionActivity'
 import { QUIET_AFTER_MS, quietFor, quietLine, useQuietSince } from './turnQuiet'
 import { stopTurn } from './turnStop'
@@ -3649,6 +3650,19 @@ export function App() {
   }, [waitingProfessional, connection, runtimes, refresh])
   // A troubleshooting conversation is there to be watched, so its thinking shows whatever the setting says.
   const thoughts = useMemo(() => showThinking || selectedSession?.link?.kind === 'troubleshoot' ? thoughtsByTurn(selectedSession) : new Map<string, TurnThought>(), [showThinking, selectedSession])
+  // "Thought for N s" moved from above the activity summary to the reply's own footer row, right-aligned (owner, 31 December 2026).
+  // It rides on the last ordinary assistant reply of its turn, so a turn with several replies shows it once.
+  const lastReplyByTurn = useMemo(() => {
+    const out = new Map<string, string>()
+    for (const entry of groupedConversationItems) {
+      if (entry.kind !== 'message' || entry.value?.role !== 'assistant') continue
+      const meta = entry.value.meta && typeof entry.value.meta === 'object' ? entry.value.meta as Record<string, unknown> : {}
+      if (['blob_reply', 'blob_update', 'blob_message', 'delegation', 'auto_retry', 'watchdog_continuation', 'empty_turn_continuation'].includes(String(meta.kind ?? ''))) continue
+      const turn = typeof entry.value.turnId === 'string' ? entry.value.turnId : ''
+      if (turn) out.set(turn, entry.id)
+    }
+    return out
+  }, [groupedConversationItems])
   const waitingLine = activeDelegations.length && selectedSession ? {
     count: activeDelegations.length,
     noun: waitingProfessional ? (activeDelegations.length === 1 ? 'subagent' : 'subagents') : (activeDelegations.length === 1 ? 'teammate' : 'teammates'),
@@ -4224,7 +4238,7 @@ export function App() {
 ` : ''}Check on ${row.name}'s work on "${row.topic}" and tell me where it stands.`); requestAnimationFrame(() => composerRef.current?.focus()) }} rows={buildDelegationRows(delegationRun, delegationLedger.records, sessions, agents, delegationApprovals, newestLegacyBySide, Date.now(), delegationQuestions)} onOpen={openSideConversation} /></div>
                 const team = item.kind === 'message' ? teamItem(item.value!, item.id) : null
                 const content = item.kind === 'activity-group'
-                  ? (activityDetails || sideSession || !item.items.every((entry) => isMakingImage(entry)) ? <ActivitySummaryLine group={item} live={item === liveGroupItem && workingNow ? { ...workingNow, activity: turnActivityFor(selectedSession), plan: livePlan } : null} thought={showThinking && item.turnId ? thoughts.get(item.turnId) ?? null : null} onDiff={(path, content) => setDiffViewer({ path, content })} /> : <ImageMakingCards group={item} />)
+                  ? (activityDetails || sideSession || !item.items.every((entry) => isMakingImage(entry)) ? <ActivitySummaryLine group={item} live={item === liveGroupItem && workingNow ? { ...workingNow, activity: turnActivityFor(selectedSession), plan: livePlan } : null} onDiff={(path, content) => setDiffViewer({ path, content })} /> : <ImageMakingCards group={item} />)
                   : item.kind === 'message'
                     ? (team && experiments.search && !team.props.id ? <div id={`conversation-message-${encodeURIComponent(item.id)}`}>{team}</div> : team) ?? <MessageItem note={item.value?.role === 'user' ? unreadNote(item.value) : null} live={index === lastAgentIndex && selectedSession.state === 'working'} id={`conversation-message-${encodeURIComponent(item.id)}`} message={item.value!} accent={accent} agentName={agentName} avatar={activeSelectedAgent ? <BlobCanvas decorative color={accent} size={36} look={agentLook(activeSelectedAgent)} label={agentName} /> : undefined} showAvatar={!isUserMessage(item.value) && (index === 0 || isPreviousItemNonMessageOrUser(groupedConversationItems, index))} mood={index === lastAgentIndex ? selectedMood : 'idle'} agents={agents} onOpenReference={openSideConversation} sourceSessionId={selectedSession?.id ?? ''} sourceMessages={sessionMessages} onJumpToMessage={jumpToMessage} onContextMenu={item.value?.role === 'user' && !sideSession ? (event) => openUserMessageMenu(event, item.value!) : undefined} onToggleReaction={experiments.messageActions && !sideSession && item.value?.id ? (emoji) => { void toggleMessageReaction(selectedSession.id, String(item.value!.id), emoji).catch(() => setError('Could not save your reaction. Try again.')) } : undefined} onTroubleshoot={managerOf(agents) && activeSelectedAgent && activeSelectedAgent.systemRole !== 'manager' ? (turnId) => void askCeoToTroubleshoot(selectedSession.id, turnId) : undefined} />
                     : <ActivityItem ways={{ 'open-settings': () => { setSettingsInitialPage('Agents'); setSettingsFocus(null); setSettingsSheet(true) }, ...(canStartSession && !sideSession ? { 'new-conversation': () => void continueInNewConversation(), 'hand-over': () => { setHandoffError(null); setHandoffLimited(null); setHandoffOpen(true) } } : {}) }} item={item} onDiff={(path, content) => setDiffViewer({ path, content })} runtime={selectedRuntime} onSignedIn={() => void refresh()} onRetry={item === lastStop && !shownNoticeRuns.recovered.has(item.id) ? retryLastStop : undefined} onTroubleshoot={item.activityKind === 'turn' && item.activity?.state !== 'cancelled' && !shownNoticeRuns.recovered.has(item.id) && managerOf(agents) && activeSelectedAgent ? (choice) => void askCeoToTroubleshoot(selectedSession.id, typeof item.activity?.id === 'string' ? item.activity.id : null, choice) : undefined} sessionId={selectedSession.id} ceoConversation={activeSelectedAgent?.systemRole === 'manager'} />
@@ -4236,6 +4250,9 @@ export function App() {
                 const userMessage = message?.role === 'user'
                 const groupStart = !!message && !userMessage && (index === 0 || isPreviousItemNonMessageOrUser(groupedConversationItems, index))
                 const files = experiments.changeReview && !sideSession && message ? filesUnderReply(selectedSession, message) : []
+                // While the turn still runs its newest thought is the working line's; the settled "Thought for N s" waits until it ends.
+                const replyIsLive = turnLive && (liveTurn === true || (typeof message?.turnId === 'string' && liveTurn === message.turnId))
+                const replyThought = item.kind === 'message' && !replyIsLive && message?.role === 'assistant' && hasUserOrAssistantMessage && typeof message.turnId === 'string' && lastReplyByTurn.get(message.turnId) === item.id ? thoughts.get(message.turnId) ?? null : null
                 return <Fragment key={item.id}>
                   {noticeRunDivider}
                   {actions && message ? <div className={`message-action-shell${userMessage ? ' user' : ''}${groupStart ? ' group-start' : ''}`} onKeyDown={(event) => {
@@ -4245,7 +4262,7 @@ export function App() {
                     if (!row) return
                     const rect = row.getBoundingClientRect()
                     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left + Math.min(rect.width, 120), clientY: rect.top + Math.min(rect.height, 48) }))
-                  }}>{content}<MessageActions text={text} time={messageClock(message?.createdAt)} reactions={Array.isArray(message.reactions) ? message.reactions as string[] : []} canReply={!!text.trim() && !!message.id} onReply={() => stageMessageReply(message)} onEdit={userMessage && !sideSession && connection === 'connected' && lastUserMessageId === message.id ? () => void editLastMessage(message) : undefined} editLabel={sessionBusy ? 'Stop and edit' : 'Edit and resend'} onToggleReaction={(emoji) => toggleMessageReaction(selectedSession.id, String(message.id), emoji)} onError={setError} /></div> : content}
+                  }}>{content}<div className="message-footer"><MessageActions text={text} time={messageClock(message?.createdAt)} reactions={Array.isArray(message.reactions) ? message.reactions as string[] : []} canReply={!!text.trim() && !!message.id} onReply={() => stageMessageReply(message)} onEdit={userMessage && !sideSession && connection === 'connected' && lastUserMessageId === message.id ? () => void editLastMessage(message) : undefined} editLabel={sessionBusy ? 'Stop and edit' : 'Edit and resend'} onToggleReaction={(emoji) => toggleMessageReaction(selectedSession.id, String(message.id), emoji)} onError={setError} />{replyThought && <ThoughtDisclosure thought={replyThought} />}</div></div> : replyThought ? <>{content}<div className="message-footer thought-only"><ThoughtDisclosure thought={replyThought} /></div></> : content}
                   {files.length > 0 && <ChangeReview files={files} folder={(selectedSession.link?.worktree as { path?: string } | undefined)?.path ?? selectedSession.projectPath} dismissed={reviewDismissals[selectedSession.id] ?? []} onKeep={(ids) => dismissReviewFile(selectedSession.id, ids)} onRevert={(edits, label) => setRevertTarget({ sessionId: selectedSession.id, edits, label })} onDiff={(path, content) => setDiffViewer({ path, content })} onReview={() => setChangesFor({ sessionId: selectedSession.id, path: null, scope: 'turn', turnId: typeof message?.turnId === 'string' ? message.turnId : null })} />}
                 </Fragment>
               })}
